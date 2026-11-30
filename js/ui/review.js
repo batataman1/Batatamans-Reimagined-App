@@ -22,7 +22,7 @@ import { isDrawingFile, normalizePalette } from '../draw/model.js';
 import { isStampFile } from '../draw/stamps.js';
 
 const COLLECTION_NAMES = {
-  wiki: 'Wiki page', tasks: 'Task', 'task-folders': 'Task folder', ideas: 'Idea', sections: 'Idea section',
+  wiki: 'Wiki page', tasks: 'Task', 'task-folders': 'Task folder', ideas: 'Idea', sections: 'Idea section', biomes: 'Biome',
   groups: 'Wiki group', templates: 'Wiki template', drawings: 'Drawing', palettes: 'Colour palette', stamps: 'Stamp',
 };
 // Collections whose items own pictures (images/<id>-…; a drawing owns drawings/<id>.png),
@@ -329,6 +329,7 @@ async function describe(e, gh, base) {
         : kind === 'task-folders' ? await folderDiff(e.status === 'new' ? null : before, after)
         : kind === 'ideas' ? await ideaDiff(e.status === 'new' ? null : before, after)
         : kind === 'sections' ? await sectionDiff(e.status === 'new' ? null : before, after)
+        : kind === 'biomes' ? await biomeDiff(e.status === 'new' ? null : before, after)
         : kind === 'drawings' ? await drawingDiff(e.status === 'new' ? null : before, after)
         : kind === 'palettes' ? paletteDiff(e.status === 'new' ? null : before, after, e.main.row.id)
         : kind === 'stamps' ? stampDiff(e.status === 'new' ? null : before, after)
@@ -587,10 +588,12 @@ async function ideaDiff(a, b) {
   const sec = id => (id ? (model.section(id) ? model.path(id).map(s => s.name).join(' › ') : '(a deleted section)') : 'Not sorted');
   const under = id => (id ? (model.get(id)?.data.title || '(a deleted idea)') : 'Straight under the section');
   const showLinks = ls => linkText(ls, wiki, model.ideas);
+  const showBiomes = bs => (Array.isArray(bs) && bs.length ? bs.map(id => model.biome(id)?.name || id).join(', ') : 'General');
   const out = [];
   if (!a) {
     out.push(line('Title', null, b.title || '(no title)'));
     out.push(b.parent ? line('Comes under', null, under(b.parent)) : line('Section', null, sec(b.section)));
+    if (has(b.biomes)) out.push(line('Biomes', null, showBiomes(b.biomes)));
     if (has(b.links)) out.push(line('Links', null, showLinks(b.links)));
     if (has(b.body)) out.push(bodyDiff([], b.body, txt));
     return out;
@@ -598,6 +601,7 @@ async function ideaDiff(a, b) {
   if (!same(a.title, b.title)) out.push(line('Title', a.title, b.title));
   if ((a.section || null) !== (b.section || null) && !b.parent) out.push(line('Section', sec(a.section), sec(b.section)));
   if ((a.parent || null) !== (b.parent || null)) out.push(line('Comes under', under(a.parent), under(b.parent)));
+  if (!same(a.biomes || [], b.biomes || [])) out.push(line('Biomes', showBiomes(a.biomes), showBiomes(b.biomes)));
   if (!same(a.links, b.links)) out.push(line('Links', showLinks(a.links), showLinks(b.links)));
   if (!same(a.body, b.body)) out.push(bodyDiff(a.body, b.body, txt));
   out.push(...mapLines(a, b, 'm'));
@@ -631,7 +635,18 @@ async function sectionDiff(a, b) {
   if (!same(a.name, b.name)) out.push(line('Name', a.name, b.name));
   if ((a.parent || null) !== (b.parent || null)) out.push(line('Inside', where(a.parent), where(b.parent)));
   if (a.order !== b.order && (a.parent || null) === (b.parent || null)) out.push(line('Place in the list', null, 'moved'));
-  out.push(...mapLines(a, b, 'l'));
+  out.push(...mapLines(a, b, 'xl'));
+  return out;
+}
+
+async function biomeDiff(a, b) {
+  if (!a) return [line('New biome', null, b.name)];
+  const out = [];
+  if (!same(a.name, b.name)) out.push(line('Name', a.name, b.name));
+  if (a.order !== b.order) out.push(line('Place in the list', null, 'moved'));
+  out.push(...mapLines(a, b, 'xl'));
+  if (!same(a.secMap || {}, b.secMap || {})) out.push(line('Section places on mind map', null, 'moved'));
+  if (!same(a.secSize || {}, b.secSize || {})) out.push(line('Section sizes on mind map', null, 'changed'));
   return out;
 }
 

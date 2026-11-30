@@ -1568,8 +1568,25 @@ h3.id-shead { font-size: var(--fs-body); }
 .mm-b.size-l { font-size: 19px; padding: 10px 8px 10px 18px; } .mm-b.size-l .mm-text { max-width: 220px; }
 .mm-b.size-xl { font-size: 25px; padding: 14px 10px 14px 22px; } .mm-b.size-xl .mm-text { max-width: 280px; }
 .mm-section, .mm-none { border-radius: 14px; border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--panel)); font-weight: 800; }
+.mm-biome {
+  border-radius: 15px; border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 36%, var(--panel));
+  font-weight: 800;
+}
 .mm-none { border-style: dashed; }
 .mm-root { padding: 14px 22px; border-radius: 16px; border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 800; cursor: default; }
+
+/* Biomes in Ideas sidebar, editor, and quick-capture */
+.id-biomes-head { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.id-basics-wrap { display: grid; gap: 12px; }
+.id-biome-pick { display: flex; flex-wrap: wrap; gap: 6px; }
+.id-bchip {
+  padding: 5px 11px; border: 1px solid var(--line-strong); border-radius: 999px;
+  background: var(--sunken); color: var(--text); font: 600 var(--fs-small) var(--font); cursor: pointer;
+}
+.id-bchip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.id-tag-biome { background: color-mix(in srgb, var(--accent) 18%, var(--panel)); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--text); }
+.id-add-sec { flex: 0 1 150px; min-width: 110px; }
 .mm-center { box-shadow: 0 0 0 4px var(--accent-soft), 0 2px 10px rgb(0 0 0 / 0.25); }
 .mm-b.is-sel { outline: 3px solid var(--accent); outline-offset: 3px; }
 .mm-b.is-src { outline: 3px dashed var(--accent); outline-offset: 3px; }

@@ -22,7 +22,7 @@ import { topNav } from '../wiki/parts.js';
 import { nameFor } from '../wiki/text.js';
 import { orderBetween } from '../wiki/custom.js';
 import { nameDialog } from '../tasks/views.js';
-import { createIdea, newSectionId, searchIdeas, storableIdea } from './model.js';
+import { createIdea, newSectionId, newBiomeId, searchIdeas, storableIdea } from './model.js';
 import { ideaEditorView } from './editor.js';
 import { mapScreen } from './map.js';
 import { sectionSelect, addUnderDialog, moveIdeaDialog, confirmDeleteIdea, removeIdea, makeTaskDialog, moveIdeaTo } from './actions.js';
@@ -36,6 +36,7 @@ export function parseIdeasPath(path) {
   const [kind, a] = String(path || '').split('/').map(x => decodeURIComponent(x));
   if (kind === 'i' && a) return { view: 'idea', id: a };
   if (kind === 's' && a) return { view: 'list', section: a };
+  if (kind === 'b' && a) return { view: 'list', section: `b:${a}` };
   if (kind === 'm' && a) return { view: 'map', section: a };
   if (kind === 'd' && a) return { view: 'draw', section: a };
   if (kind === 'draw' && a) return { view: 'drawing', id: a };
@@ -52,16 +53,25 @@ export function renderIdeasView(el, path, ctx) {
 
 /* ---------- Small pieces ---------- */
 
+const isBiomeKey = key => String(key || '').startsWith('b:');
 const sectionHref = (key, view = 'list') => (view === 'map' ? `#/ideas/m/${encodeURIComponent(key)}`
   : view === 'draw' ? `#/ideas/d/${encodeURIComponent(key)}`
-  : key === 'all' ? '#/ideas' : `#/ideas/s/${encodeURIComponent(key)}`);
-/** The address (after #/ideas/) of a section in a view: list, map or drawings. */
-const sectionPath = (key, view = 'list') => (view === 'map' ? `m/${key}` : view === 'draw' ? `d/${key}` : key === 'all' ? '' : `s/${key}`);
+  : key === 'all' ? '#/ideas'
+  : isBiomeKey(key) ? `#/ideas/b/${encodeURIComponent(key.slice(2))}`
+  : `#/ideas/s/${encodeURIComponent(key)}`);
+/** The address (after #/ideas/) of a section or biome in a view: list, map or drawings. */
+const sectionPath = (key, view = 'list') => (view === 'map' ? `m/${key}`
+  : view === 'draw' ? `d/${key}`
+  : key === 'all' ? ''
+  : isBiomeKey(key) ? `b/${key.slice(2)}`
+  : `s/${key}`);
 const ideaHref = id => `#/ideas/i/${encodeURIComponent(id)}`;
 
 function sectionTitle(model, key) {
   if (key === 'all') return 'All ideas';
   if (key === 'none') return 'Not sorted';
+  if (key === 'b:none') return 'General (no biome)';
+  if (isBiomeKey(key)) return model.biome(key.slice(2))?.name || 'Biome';
   return model.section(key)?.name || 'Section';
 }
 
@@ -127,6 +137,10 @@ function ideaItem(idea, ctx, { where = '', flat = false } = {}) {
         h('span', { class: 'id-row-head' },
           h('a', { class: 'id-title tk-open', href: ideaHref(idea.id), text: idea.data.title || '(no title)' }),
           hidden ? h('span', { class: 'tag id-tag-hidden', title: `${plural(hidden, 'idea')} folded away`, text: `+${hidden}` }) : null,
+          !ctx.hideBiomeTags ? model.biomesOf(idea).map(bid => {
+            const b = model.biome(bid);
+            return b ? h('span', { class: 'tag id-tag-biome', text: b.name }) : null;
+          }) : null,
           taskTag(idea, tasks),
           idea.dirty ? h('span', { class: 'tag tag-dirty', text: 'Not pushed' }) : null),
         where || links ? h('span', { class: 'tk-row-sub' },
@@ -164,6 +178,35 @@ function sectionBlock(s, ctx, depth = 0) {
       outline(own, ctx),
       !own.length && !subs.length ? h('p', { class: 'muted small id-sempty', text: 'No ideas here yet.' }) : null,
       subs.length ? h('div', { class: 'id-subs' }, subs.map(x => sectionBlock(x, ctx, depth + 1))) : null,
+    ]);
+}
+
+/** A section heading filtered to one biome (always shown, even when empty). */
+function biomeSectionBlock(s, biomeKey, ctx, depth = 0) {
+  const { model, ui } = ctx;
+  const fid = `bs:${biomeKey}:${s.id}`;
+  const folded = ui.isFolded(fid);
+  const own = model.topIdeasInBiome(biomeKey, s.id);
+  const subs = model.childrenOf(s.id);
+  const countInBranch = sec => {
+    let c = model.topIdeasInBiome(biomeKey, sec.id).reduce((sum, i) => sum + model.branch(i.id).size, 0);
+    for (const sub of model.childrenOf(sec.id)) c += countInBranch(sub);
+    return c;
+  };
+  const n = countInBranch(s);
+  const head = h(depth ? 'h3' : 'h2', { class: 'id-shead' },
+    n || subs.length ? h('button', {
+      type: 'button', class: 'id-fold', 'aria-expanded': String(!folded),
+      'aria-label': `${folded ? 'Show' : 'Hide'} ${s.name}`, onclick: () => ui.toggleFold(fid),
+    }, folded ? '▸' : '▾') : h('span', { class: 'id-fold id-fold-none', 'aria-hidden': 'true' }),
+    h('a', { href: sectionHref(s.id), text: s.name }),
+    h('span', { class: 'id-scount', text: n ? plural(n, 'idea') : 'empty' }));
+  return h('section', { class: 'id-sblock', dataset: { section: s.id, biome: biomeKey } },
+    head,
+    folded ? null : [
+      outline(own, ctx),
+      !own.length && !subs.length ? h('p', { class: 'muted small id-sempty', text: 'No ideas here yet.' }) : null,
+      subs.length ? h('div', { class: 'id-subs' }, subs.map(x => biomeSectionBlock(x, biomeKey, ctx, depth + 1))) : null,
     ]);
 }
 
@@ -206,6 +249,20 @@ function sectionPanel(ctx, key) {
     return box;
   };
 
+  const biomesList = () => {
+    const items = model.biomeList();
+    const box = h('div', { class: 'tk-flist' }, items.map((b, i, sibs) => {
+      const handle = h('button', {
+        type: 'button', class: 'sort-handle tk-fhandle', 'aria-label': `Move ${b.name}`, title: 'Drag to change the order. Tap for more',
+        onclick: () => biomeMenu(b, handle, ctx, i, sibs),
+      }, '⋮⋮');
+      return h('div', { class: 'tk-frow sort-row', dataset: { biome: b.id } },
+        h('div', { class: 'tk-fline' }, handle, link(`b:${b.id}`, b.name, 0)));
+    }));
+    sortable(box, { onMove: (from, to) => moveBiome(model, from, to) });
+    return box;
+  };
+
   clear(panel,
     h('div', { class: 'tk-side-head' },
       h('h2', { text: 'Sections' }),
@@ -214,12 +271,84 @@ function sectionPanel(ctx, key) {
       link('all', 'All ideas'),
       link('none', 'Not sorted'),
       model.sections.size ? list(null) : h('p', { class: 'muted small tk-fempty', text: 'No sections yet. Sections group ideas, like one for mobs and one for blocks.' })),
-    model.sections.size ? h('p', { class: 'muted small tk-fhint', text: 'Drag ⋮⋮ to change the order; tap it to rename, move or delete.' }) : null);
+    h('div', { class: 'tk-side-head id-biomes-head' },
+      h('h2', { text: 'Biomes' }),
+      h('button', { type: 'button', class: 'btn btn-small', onclick: () => newBiomeDialog(ctx) }, icon('plus', { size: 14 }), 'New biome')),
+    h('nav', { class: 'tk-fnav', 'aria-label': 'Biomes' },
+      link('b:none', 'General (no biome)'),
+      model.biomes.size ? biomesList() : h('p', { class: 'muted small tk-fempty', text: 'No biomes yet. Add biomes here or via Import.' })),
+    model.sections.size || model.biomes.size ? h('p', { class: 'muted small tk-fhint', text: 'Drag ⋮⋮ to change the order; tap it to rename, move or delete.' }) : null);
 
   return h('aside', { class: 'tk-side' }, toggle, panel);
 }
 
 export const saveSection = (s, change) => store.put('sections', s.id, { ...s.data, name: s.name, parent: s.parent, order: s.order, ...change });
+export const saveBiome = (b, change) => store.put('biomes', b.id, { ...b.data, name: b.name, order: b.order, ...change });
+
+async function moveBiome(model, from, to) {
+  const sibs = [...model.biomeList()];
+  const [b] = sibs.splice(from, 1);
+  sibs.splice(to, 0, b);
+  const before = sibs[to - 1]?.order ?? null, after = sibs[to + 1]?.order ?? null;
+  const order = orderBetween(before, after);
+  try {
+    if ((before !== null && !(order > before)) || (after !== null && !(order < after))) {
+      for (const [i, x] of sibs.entries()) await saveBiome(x, { order: (i + 1) * 10 });
+    } else {
+      await saveBiome(b, { order });
+    }
+  } catch (err) { errorDialog(err, "The new order couldn't be saved"); }
+}
+
+function biomeMenu(b, anchor, ctx, i, sibs) {
+  const { model } = ctx;
+  openPopup({
+    rect: anchor.getBoundingClientRect(),
+    title: b.name,
+    items: [
+      { label: 'Rename', icon: 'edit', onPick: () => nameDialog({ title: 'Rename biome', value: b.name, confirm: 'Save', placeholder: 'For example: Savanna', onSave: name => saveBiome(b, { name }) }) },
+      i > 0 ? { label: 'Move up', onPick: () => moveBiome(model, i, i - 1) } : null,
+      i < sibs.length - 1 ? { label: 'Move down', onPick: () => moveBiome(model, i, i + 1) } : null,
+      { label: 'Delete biome', icon: 'trash', onPick: () => deleteBiome(b, ctx) },
+    ].filter(Boolean),
+  });
+}
+
+function newBiomeDialog(ctx) {
+  const { model, ui } = ctx;
+  return nameDialog({
+    title: 'New biome', confirm: 'Make biome', placeholder: 'For example: Savanna',
+    onSave: async name => {
+      const sibs = model.biomeList();
+      const order = sibs.length ? sibs[sibs.length - 1].order + 10 : 10;
+      const id = newBiomeId();
+      await store.put('biomes', id, { name, order });
+      ui.go(sectionPath(`b:${id}`, ui.prefs.view));
+    },
+  });
+}
+
+async function deleteBiome(b, ctx) {
+  const { model, ui } = ctx;
+  const tagged = model.ideasIn(`b:${b.id}`);
+  const ok = await confirmDialog({
+    title: `Delete the biome “${b.name}”?`,
+    body: h('p', { text: tagged.length ? `${plural(tagged.length, 'idea')} tagged with this biome will keep their section and move to General (or their other biomes).` : "No ideas use this biome, so nothing else changes." }),
+    confirm: 'Delete biome', danger: true,
+  });
+  if (!ok) return;
+  try {
+    for (const i of tagged) {
+      if (i.data.biomes.includes(b.id)) {
+        await store.put('ideas', i.id, storableIdea({ ...i.data, biomes: i.data.biomes.filter(x => x !== b.id) }));
+      }
+    }
+    await store.remove('biomes', b.id);
+  } catch (err) { errorDialog(err, "The biome couldn't be deleted"); return; }
+  toast('Biome deleted. Push to remove it from GitHub too.');
+  const here = ['list', 'map', 'draw'].some(v => location.hash === sectionHref(`b:${b.id}`, v));
+  if (here) ui.leaveTo(sectionPath('all', ui.prefs.view));
+}
 
 async function moveSection(model, parent, from, to) {
   const sibs = [...model.childrenOf(parent)];
@@ -369,9 +498,19 @@ function ideaDrag(el, handle, idea, ctx) {
       }
       const head = under?.closest('.id-shead');
       const block = head?.closest('.id-sblock');
-      if (block?.dataset.section) return { to: { kind: 'section', key: block.dataset.section === 'none' ? null : block.dataset.section }, lit: head };
+      if (block?.dataset.section) {
+        const bk = block.dataset.biome;
+        const extra = bk ? { biomes: bk === 'none' ? [] : [bk] } : {};
+        return { to: { kind: 'section', key: block.dataset.section === 'none' ? null : block.dataset.section, ...extra }, lit: head };
+      }
       const link = under?.closest('.tk-flink');
-      if (link && link.dataset.key && link.dataset.key !== 'all') return { to: { kind: 'section', key: link.dataset.key === 'none' ? null : link.dataset.key }, lit: link };
+      if (link && link.dataset.key && link.dataset.key !== 'all') {
+        if (link.dataset.key.startsWith('b:')) {
+          const bk = link.dataset.key.slice(2);
+          return { to: { kind: 'biome', biomes: bk === 'none' ? [] : [bk] }, lit: link };
+        }
+        return { to: { kind: 'section', key: link.dataset.key === 'none' ? null : link.dataset.key }, lit: link };
+      }
       return null;
     }
     const place = () => {
@@ -437,25 +576,44 @@ function ideaDrag(el, handle, idea, ctx) {
 function homeView(el, ctx, key, mode = 'list') {
   const { model, wiki, ui } = ctx;
   if (ui.prefs.view !== mode) { ui.prefs.view = mode; ui.savePrefs(); }
-  if (key !== 'all' && key !== 'none' && !model.section(key)) {
+  const biomeMode = isBiomeKey(key);
+  const biomeKey = biomeMode ? key.slice(2) : null;
+  if (biomeMode) {
+    if (biomeKey !== 'none' && !model.biome(biomeKey)) {
+      clear(el, topNav(ui, '', { href: '#/ideas', label: 'Ideas' }),
+        h('div', { class: 'notice' }, h('p', { text: "This biome doesn't exist (anymore)." })));
+      return;
+    }
+  } else if (key !== 'all' && key !== 'none' && !model.section(key)) {
     clear(el, topNav(ui, '', { href: '#/ideas', label: 'Ideas' }),
       h('div', { class: 'notice' }, h('p', { text: "This section doesn't exist (anymore)." })));
     return;
   }
+  const viewCtx = biomeMode ? { ...ctx, hideBiomeTags: true } : ctx;
   const title = sectionTitle(model, key);
   document.title = `${title} · Ideas · ${APP_TITLE}`;
 
   /* Quick capture */
+  const addSec = biomeMode ? sectionSelect(model, ui.lastBiomeSec || model.childrenOf(null)[0]?.id || '', { none: 'Not sorted', name: 'addSection', label: 'Section for new idea' }) : null;
+  if (addSec) {
+    addSec.classList.add('id-add-sec');
+    addSec.addEventListener('change', () => { ui.lastBiomeSec = addSec.value; });
+  }
   const addInput = h('input', {
     class: 'input tk-add-input', type: 'text', autocomplete: 'off', enterkeyhint: 'done', maxLength: 200,
-    placeholder: 'Add an idea, then press Enter', 'aria-label': 'New idea', dataset: { focusKey: 'idea-add' },
+    placeholder: biomeMode ? `Add an idea to ${title}, then press Enter` : 'Add an idea, then press Enter',
+    'aria-label': 'New idea', dataset: { focusKey: 'idea-add' },
   });
   async function add() {
     const t = addInput.value.trim();
     if (!t) { addInput.focus(); return; }
     addInput.value = '';
     try {
-      await createIdea({ title: t, section: key === 'all' || key === 'none' ? null : key });
+      if (biomeMode) {
+        await createIdea({ title: t, section: addSec?.value || null, biomes: biomeKey === 'none' ? [] : [biomeKey] });
+      } else {
+        await createIdea({ title: t, section: key === 'all' || key === 'none' ? null : key });
+      }
     } catch (err) { errorDialog(err, "The idea couldn't be saved"); }
   }
   addInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
@@ -486,31 +644,43 @@ function homeView(el, ctx, key, mode = 'list') {
         : h('p', { class: 'muted tk-empty', text: 'No ideas match the search.' }));
       return;
     }
+    if (biomeMode) {
+      const tops = model.childrenOf(null);
+      const loose = model.topIdeasInBiome(biomeKey, null);
+      clear(content,
+        !tops.length && !loose.length ? h('p', { class: 'muted tk-empty', text: 'No sections yet. Type an idea above and press Enter.' }) : null,
+        tops.map(s => biomeSectionBlock(s, biomeKey, viewCtx)),
+        loose.length ? h('section', { class: 'id-sblock', dataset: { section: 'none', biome: biomeKey } },
+          h('h2', { class: 'id-shead' }, h('span', { class: 'id-fold id-fold-none', 'aria-hidden': 'true' }), h('a', { href: sectionHref('none'), text: 'Not sorted' }),
+            h('span', { class: 'id-scount', text: plural(loose.reduce((sum, i) => sum + model.branch(i.id).size, 0), 'idea') })),
+          outline(loose, viewCtx)) : null);
+      return;
+    }
     if (key === 'all') {
       const tops = model.childrenOf(null);
       const loose = model.topIdeas(null);
       clear(content,
         !all.length && !tops.length ? h('p', { class: 'muted tk-empty', text: 'No ideas yet. Type one above and press Enter.' }) : null,
-        tops.map(s => sectionBlock(s, ctx)),
+        tops.map(s => sectionBlock(s, viewCtx)),
         loose.length ? h('section', { class: 'id-sblock', dataset: { section: 'none' } },
           h('h2', { class: 'id-shead' }, h('span', { class: 'id-fold id-fold-none', 'aria-hidden': 'true' }), h('a', { href: sectionHref('none'), text: 'Not sorted' }),
             h('span', { class: 'id-scount', text: plural(model.count('none'), 'idea') })),
-          outline(loose, ctx)) : null);
+          outline(loose, viewCtx)) : null);
       return;
     }
     const own = model.topIdeas(key === 'none' ? null : key);
     const subs = key === 'none' ? [] : model.childrenOf(key);
     clear(content,
-      outline(own, ctx),
+      outline(own, viewCtx),
       !own.length ? h('p', { class: 'muted tk-empty', text: subs.length ? 'No ideas straight in this section yet. Type one above and press Enter.' : 'Nothing here yet. Type an idea above and press Enter.' }) : null,
-      subs.length ? h('div', { class: 'id-subs id-subs-top' }, subs.map(s => sectionBlock(s, ctx))) : null);
+      subs.length ? h('div', { class: 'id-subs id-subs-top' }, subs.map(s => sectionBlock(s, viewCtx))) : null);
   }
   /* List, mind map or drawings */
   const viewBtn = (v, label, ic) => h('a', {
     class: 'seg-btn', role: 'button', 'aria-pressed': String(mode === v), href: sectionHref(key, v), dataset: { view: v },
     onclick: e => { e.preventDefault(); if (mode !== v) ui.switchTo(sectionPath(key, v)); },
   }, icon(ic, { size: 14 }), h('span', { class: 'seg-label', text: label }));
-  const addRow = h('div', { class: 'tk-add' }, addInput,
+  const addRow = h('div', { class: 'tk-add' }, addInput, addSec,
     h('button', { type: 'button', class: 'btn btn-primary tk-add-btn', onclick: add, 'aria-label': 'Add' }, icon('plus', { size: 18 }), h('span', { class: 'tk-add-label', text: 'Add' })));
   let screen = null;
   if (mode === 'map') {
@@ -521,7 +691,7 @@ function homeView(el, ctx, key, mode = 'list') {
   } else {
     drawContent();
   }
-  const here = key === 'all' || key === 'none' ? null : key;
+  const here = key === 'all' || key === 'none' || biomeMode ? null : key;
   const openTabs = mode === 'draw' ? openDrawingTabs() : null;
   const stillOpen = openTabs ? openTabs.open.filter(id => ctx.drawings.get(id)) : [];
   const newDrawingRow = mode === 'draw' ? h('div', { class: 'dg-head' },
@@ -537,10 +707,12 @@ function homeView(el, ctx, key, mode = 'list') {
   clear(el, h('div', { class: 'tk-layout id-layout' },
     sectionPanel(ctx, key),
     h('div', { class: 'tk-main' },
-      key !== 'all' && key !== 'none'
-        ? topNav(ui, model.section(key).parent ? sectionPath(model.section(key).parent, mode) : sectionPath('all', mode), { href: sectionHref('all', mode), label: 'Ideas' },
-          ...model.path(key).slice(0, -1).map(s => ({ href: sectionHref(s.id, mode), label: s.name })), { label: title })
-        : null,
+      biomeMode
+        ? topNav(ui, sectionPath('all', mode), { href: sectionHref('all', mode), label: 'Ideas' }, { label: title })
+        : key !== 'all' && key !== 'none'
+          ? topNav(ui, model.section(key).parent ? sectionPath(model.section(key).parent, mode) : sectionPath('all', mode), { href: sectionHref('all', mode), label: 'Ideas' },
+            ...model.path(key).slice(0, -1).map(s => ({ href: sectionHref(s.id, mode), label: s.name })), { label: title })
+          : null,
       h('div', { class: 'tab-head tk-head' }, h('h1', { text: title }), h('span', { class: 'muted', text: plural(n, mode === 'draw' ? 'drawing' : 'idea') }),
         h('div', { class: 'seg head-action id-views', role: 'group', 'aria-label': 'View' }, viewBtn('list', 'List', 'tasks'), viewBtn('map', 'Map', 'mindmap'), viewBtn('draw', 'Drawings', 'brush'))),
       screen || mode === 'draw' ? newDrawingRow : addRow,

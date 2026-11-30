@@ -53,10 +53,10 @@ export function mapScreen(ctx, key, addRow = null) {
   const st = ui.mm;
   if (st.key !== key) Object.assign(st, { key, selected: new Set(), selectMode: false, pending: null, last: null });
 
-  const world = worldTree(model);
+  const world = worldTree(model, key);
   const center = centerOf(world, key);
   if (!center) return null;
-  const pos = placeAll(world, ui.prefs.nonePos);
+  const pos = placeAll(world, ui.prefs);
   for (const k of [...st.selected]) if (!world.get(k) || k === 'root') st.selected.delete(k);
 
   /* Which bubbles show: the centre and everything below it, except under folded bubbles */
@@ -107,7 +107,7 @@ export function mapScreen(ctx, key, addRow = null) {
       onclick: e => { e.stopPropagation(); ui.toggleFold(foldId(n)); },
     }, folded ? `+${branchNodes(n).length - 1}` : '−') : null;
     const b = h('div', {
-      class: `mm-b mm-${n.kind} size-${n.size || 'm'}${n === center ? ' mm-center' : ''}`,
+      class: `mm-b mm-${n.kind}${n.kind === 'bsection' ? ' mm-section' : n.kind === 'bnone' ? ' mm-biome mm-none' : n.kind === 'bnone-sec' ? ' mm-section mm-none' : ''} size-${n.size || 'm'}${n === center ? ' mm-center' : ''}`,
       dataset: { key: n.key },
     },
       h('span', { class: 'mm-text', text: n.label }),
@@ -306,10 +306,27 @@ export function mapScreen(ctx, key, addRow = null) {
 
   async function snapshot(nodes) {
     const items = [];
+    const seen = new Set();
     for (const n of nodes) {
-      if (n.kind === 'idea') items.push({ collection: 'ideas', id: n.id, data: (await store.get('ideas', n.id))?.data });
-      else if (n.kind === 'section') items.push({ collection: 'sections', id: n.id, data: (await store.get('sections', n.id))?.data });
-      else if (n.kind === 'none') items.push({ none: true, data: ui.prefs.nonePos || null });
+      if (n.kind === 'idea') {
+        const k = `ideas/${n.id}`;
+        if (!seen.has(k)) { seen.add(k); items.push({ collection: 'ideas', id: n.id, data: (await store.get('ideas', n.id))?.data }); }
+      } else if (n.kind === 'section') {
+        const k = `sections/${n.id}`;
+        if (!seen.has(k)) { seen.add(k); items.push({ collection: 'sections', id: n.id, data: (await store.get('sections', n.id))?.data }); }
+      } else if (n.kind === 'biome') {
+        const k = `biomes/${n.id}`;
+        if (!seen.has(k)) { seen.add(k); items.push({ collection: 'biomes', id: n.id, data: (await store.get('biomes', n.id))?.data }); }
+      } else if ((n.kind === 'bsection' || n.kind === 'bnone-sec') && n.biome) {
+        const k = `biomes/${n.biome.id}`;
+        if (!seen.has(k)) { seen.add(k); items.push({ collection: 'biomes', id: n.biome.id, data: (await store.get('biomes', n.biome.id))?.data }); }
+      } else if (n.kind === 'none') {
+        items.push({ pref: 'nonePos', data: ui.prefs.nonePos || null });
+      } else if (n.kind === 'bnone') {
+        items.push({ pref: 'bnonePos', data: ui.prefs.bnonePos || null });
+      } else if ((n.kind === 'bsection' || n.kind === 'bnone-sec') && n.biomeKey === 'none') {
+        items.push({ pref: 'genSecMap', data: structuredClone(ui.prefs.genSecMap || {}) });
+      }
     }
     return items;
   }
@@ -322,11 +339,11 @@ export function mapScreen(ctx, key, addRow = null) {
     if (!op) return;
     try {
       for (const it of op.items) {
-        if (it.none) { ui.prefs.nonePos = it.data; ui.savePrefs(); }
+        if (it.pref) { ui.prefs[it.pref] = it.data; ui.savePrefs(); }
         else if (it.data) await store.put(it.collection, it.id, it.data);
       }
       toast(`Undone: ${op.label}.`);
-      if (op.items.every(it => it.none)) ui.redraw();
+      if (op.items.every(it => it.pref)) ui.redraw();
     } catch (err) { errorDialog(err, "That couldn't be undone"); }
     drawBars();
   }
@@ -338,25 +355,54 @@ export function mapScreen(ctx, key, addRow = null) {
     const row = await store.get('sections', id);
     if (!row) return;
     const data = { ...row.data, ...change };
-    if (data.size === 'l') delete data.size;
+    if (data.size === 'xl') delete data.size;
     await store.put('sections', id, data);
+  }
+  async function writeBiome(id, change) {
+    const row = await store.get('biomes', id);
+    if (!row) return;
+    const data = { ...row.data, ...change };
+    if (data.size === 'xl') delete data.size;
+    await store.put('biomes', id, data);
+  }
+  async function writeBiomeSection(biomeId, secId, { map, size }) {
+    const row = await store.get('biomes', biomeId);
+    if (!row) return;
+    const data = { ...row.data };
+    if (map) data.secMap = { ...(data.secMap || {}), [secId]: map };
+    if (size !== undefined) {
+      const next = { ...(data.secSize || {}) };
+      if (size === 'xl') delete next[secId];
+      else next[secId] = size;
+      if (Object.keys(next).length) data.secSize = next;
+      else delete data.secSize;
+    }
+    await store.put('biomes', biomeId, data);
   }
   async function writePlace(n, p) {
     const at = { x: Math.round(p.x), y: Math.round(p.y) };
     if (n.kind === 'idea') await writeIdea(n.id, { map: at });
     else if (n.kind === 'section') await writeSection(n.id, { map: at });
+    else if (n.kind === 'biome') await writeBiome(n.id, { map: at });
+    else if ((n.kind === 'bsection' || n.kind === 'bnone-sec') && n.biome) await writeBiomeSection(n.biome.id, n.id, { map: at });
+    else if ((n.kind === 'bsection' || n.kind === 'bnone-sec') && n.biomeKey === 'none') {
+      ui.prefs.genSecMap = { ...(ui.prefs.genSecMap || {}), [n.id]: at };
+      ui.savePrefs();
+    }
     else if (n.kind === 'none') { ui.prefs.nonePos = at; ui.savePrefs(); }
+    else if (n.kind === 'bnone') { ui.prefs.bnonePos = at; ui.savePrefs(); }
   }
+  const isLocalOnly = n => n.kind === 'none' || n.kind === 'bnone' || ((n.kind === 'bsection' || n.kind === 'bnone-sec') && n.biomeKey === 'none');
   /** Save the places of moved bubbles. Bubbles right below them that were placed automatically
    *  are pinned where they are, so they don't follow (only the moved bubbles move). */
   async function savePlaces(nodes, label) {
     const all = new Set(nodes);
-    for (const n of nodes) for (const c of n.children) if (!c.saved && c.kind !== 'none') all.add(c);
+    for (const n of nodes) for (const c of n.children) if (!c.saved && !isLocalOnly(c)) all.add(c);
     const list = [...all].filter(n => n.kind !== 'root');
     try {
       remember(label, await snapshot(list));
       for (const n of list) await writePlace(n, pos.get(n.key));
-      if (list.every(n => n.kind === 'none')) ui.redraw();
+      if (list.every(isLocalOnly)) ui.redraw();
     } catch (err) { errorDialog(err, "The new places couldn't be saved"); }
   }
 
@@ -385,12 +431,25 @@ export function mapScreen(ctx, key, addRow = null) {
 
   function addBelow(n) {
     return nameDialog({
-      title: n.kind === 'idea' ? `New idea below “${n.label}”` : `New idea in ${n.kind === 'root' ? 'Not sorted' : n.label}`,
+      title: n.kind === 'idea' ? `New idea below “${n.label}”`
+        : n.kind === 'bsection' ? `New idea in ${n.biome?.name || 'General'} › ${n.label}`
+        : `New idea in ${n.kind === 'root' ? 'Not sorted' : n.label}`,
       label: 'Idea', confirm: 'Add idea', placeholder: 'For example: Termites eat wooden doors', maxLength: 200,
       onSave: async title => {
         const spot = freeSpot(n, pos);
-        if (n.kind === 'idea') await createIdea({ title, section: model.sectionOf(n.idea), parent: n.id, map: spot });
-        else await createIdea({ title, section: n.kind === 'section' ? n.id : null, map: spot });
+        if (n.kind === 'idea') {
+          await createIdea({ title, section: model.sectionOf(n.idea), parent: n.id, biomes: model.biomesOf(n.idea), map: spot });
+        } else if (n.kind === 'bsection') {
+          await createIdea({ title, section: n.id, biomes: n.biomeKey === 'none' ? [] : [n.biomeKey], map: spot });
+        } else if (n.kind === 'bnone-sec') {
+          await createIdea({ title, section: null, biomes: n.biomeKey === 'none' ? [] : [n.biomeKey], map: spot });
+        } else if (n.kind === 'biome') {
+          await createIdea({ title, section: null, biomes: [n.id], map: spot });
+        } else if (n.kind === 'bnone') {
+          await createIdea({ title, section: null, biomes: [], map: spot });
+        } else {
+          await createIdea({ title, section: n.kind === 'section' ? n.id : null, map: spot });
+        }
         ui.unfold(foldId(n));
       },
     });
@@ -399,6 +458,8 @@ export function mapScreen(ctx, key, addRow = null) {
     try {
       remember('Bubble size', await snapshot([n]));
       if (n.kind === 'idea') await writeIdea(n.id, { size });
+      else if (n.kind === 'biome') await writeBiome(n.id, { size });
+      else if ((n.kind === 'bsection' || n.kind === 'bnone-sec') && n.biome) await writeBiomeSection(n.biome.id, n.id, { size });
       else await writeSection(n.id, { size });
     } catch (err) { errorDialog(err, "The size couldn't be saved"); }
   }
@@ -507,6 +568,21 @@ export function mapScreen(ctx, key, addRow = null) {
           },
         },
       ];
+    } else if (n.kind === 'biome' || n.kind === 'bnone') {
+      const bk = n.kind === 'biome' ? n.id : 'none';
+      items = [
+        { label: 'Show as a list', icon: 'tasks', onPick: () => ui.go(`b/${bk}`) },
+        n !== center ? { label: 'Open its own map', icon: 'mindmap', onPick: () => ui.go(`m/b:${bk}`) } : null,
+        { label: 'Add an idea here', icon: 'plus', onPick: () => addBelow(n) },
+        ...(n.kind === 'biome' ? sizeItems : []), foldItem,
+      ];
+    } else if (n.kind === 'bsection' || n.kind === 'bnone-sec') {
+      items = [
+        n.kind === 'bsection' ? { label: `Open ${n.label} (all biomes)`, icon: 'tasks', onPick: () => ui.go(`s/${n.id}`) } : null,
+        { label: `Open ${n.biome?.name || 'General'} as a list`, icon: 'landscape', onPick: () => ui.go(`b/${n.biomeKey}`) },
+        { label: 'Add an idea here', icon: 'plus', onPick: () => addBelow(n) },
+        ...(n.biome ? sizeItems : []), foldItem,
+      ];
     } else {
       const k = n.kind === 'section' ? n.id : 'none';
       items = [
@@ -546,7 +622,11 @@ export function mapScreen(ctx, key, addRow = null) {
     if (from.parent === n) return;
     try {
       remember('Change main bubble', await snapshot([from]));
-      const to = n.kind === 'idea' ? { kind: 'into', id: n.id } : { kind: 'section', key: n.kind === 'none' ? null : n.id };
+      let to;
+      if (n.kind === 'idea') to = { kind: 'into', id: n.id };
+      else if (n.kind === 'bsection' || n.kind === 'bnone-sec') to = { kind: 'section', key: n.kind === 'bnone-sec' ? null : n.id, biomes: n.biomeKey === 'none' ? [] : [n.biomeKey] };
+      else if (n.kind === 'biome' || n.kind === 'bnone') to = { kind: 'biome', biomes: n.kind === 'bnone' ? [] : [n.id] };
+      else to = { kind: 'section', key: n.kind === 'none' ? null : n.id };
       await moveIdeaTo(model, from.idea, to);
       ui.unfold(foldId(n));
     } catch (err) { errorDialog(err, "The main bubble couldn't be changed"); }

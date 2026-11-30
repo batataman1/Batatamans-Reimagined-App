@@ -85,6 +85,14 @@ export async function getDrawings() {
     /** "all", "none" (no section, or a deleted one) or a section with the sections inside it. */
     inSection(key, ideasModel) {
       if (key === 'all' || !key) return drawings;
+      if (String(key).startsWith('b:')) {
+        const bk = key.slice(2);
+        return drawings.filter(d => {
+          const idea = d.data.idea ? ideasModel.get(d.data.idea) : null;
+          if (!idea) return bk === 'none';
+          return ideasModel.inBiome(idea, bk);
+        });
+      }
       const known = id => !!(id && ideasModel.section(id));
       if (key === 'none') return drawings.filter(d => !known(d.data.section));
       if (!ideasModel.section(key)) return [];

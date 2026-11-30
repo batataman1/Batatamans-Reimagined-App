@@ -24,6 +24,34 @@ export function sectionSelect(model, value, { none = 'Not sorted', exclude = new
   return sel;
 }
 
+/** Multi-select chip picker for biomes on an idea. */
+export function biomesPicker(model, selected, onChange) {
+  const host = h('div', { class: 'id-biome-pick' });
+  let cur = new Set(Array.isArray(selected) ? selected : []);
+  const list = model.biomeList();
+  function draw() {
+    if (!list.length) {
+      clear(host, h('p', { class: 'muted small', text: 'No biomes yet. Add biomes in the Ideas sidebar or via Import.' }));
+      return;
+    }
+    clear(host, list.map(b => {
+      const on = cur.has(b.id);
+      return h('button', {
+        type: 'button',
+        class: `id-bchip${on ? ' active' : ''}`,
+        'aria-pressed': String(on),
+        onclick: () => {
+          if (cur.has(b.id)) cur.delete(b.id); else cur.add(b.id);
+          draw();
+          onChange([...cur]);
+        },
+      }, b.name);
+    }));
+  }
+  draw();
+  return host;
+}
+
 /**
  * The ideas of a section, indented like the outline, for "Comes under". value '' = straight
  * under the section. The idea itself and everything under it are left out.
@@ -236,9 +264,15 @@ export async function linkTaskDialog(idea) {
 export async function moveIdeaTo(model, idea, to) {
   if (to.id && model.branch(idea.id).has(to.id)) return false;
   let change;
-  if (to.kind === 'section') {
+  if (to.kind === 'biome') {
+    change = { parent: null, biomes: Array.isArray(to.biomes) ? to.biomes : [] };
+  } else if (to.kind === 'section') {
     const last = model.topIdeas(to.key).filter(i => i.id !== idea.id).map(orderKey);
-    change = { parent: null, section: to.key || null, order: last.length ? Math.max(...last, Date.now()) + 1000 : Date.now() };
+    change = {
+      parent: null, section: to.key || null,
+      order: last.length ? Math.max(...last, Date.now()) + 1000 : Date.now(),
+      ...(Array.isArray(to.biomes) ? { biomes: to.biomes } : {}),
+    };
   } else {
     const target = model.get(to.id);
     if (!target) return false;
