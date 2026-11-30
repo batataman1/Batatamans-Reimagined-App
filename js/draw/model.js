@@ -93,6 +93,13 @@ export async function getDrawings() {
           return ideasModel.inBiome(idea, bk);
         });
       }
+      if (String(key).startsWith('dim:')) {
+        const dimId = key.slice(4);
+        return drawings.filter(d => {
+          const idea = d.data.idea ? ideasModel.get(d.data.idea) : null;
+          return idea ? ideasModel.inDimension(idea, dimId) : false;
+        });
+      }
       const known = id => !!(id && ideasModel.section(id));
       if (key === 'none') return drawings.filter(d => !known(d.data.section));
       if (!ideasModel.section(key)) return [];

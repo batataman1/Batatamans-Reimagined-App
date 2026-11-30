@@ -1,4 +1,4 @@
-// Ideas, worked out from what's saved on this device (part 2c Ideas + biome views).
+// Ideas, worked out from what's saved on this device (part 2c Ideas + biomes & dimensions).
 //
 // Collection "ideas", id "i-<random>":
 // {
@@ -16,7 +16,8 @@
 // }
 //
 // Collection "sections", id "s-<random>": { name, parent: section id or null, order, map?, size? }
-// Collection "biomes", id "b-<random>": { name, order, map?, size?, secMap?, secSize? }
+// Collection "biomes", id "b-<random>": { name, order, dimension?, picture?, map?, size?, secMap?, secSize? }
+// Collection "dimensions", id "dim-<random>": { name, order }  (Overworld, Nether, End built-in)
 
 import { store } from '../core/store.js';
 import { isPlainObject, uid } from '../core/util.js';
@@ -25,6 +26,13 @@ import { plainText } from '../wiki/text.js';
 export const newIdeaId = () => uid('i');
 export const newSectionId = () => uid('s');
 export const newBiomeId = () => uid('b');
+export const newDimensionId = () => uid('dim');
+
+export const BUILTIN_DIMENSIONS = [
+  { id: 'dim-overworld', name: 'Overworld', order: 10 },
+  { id: 'dim-nether', name: 'Nether', order: 20 },
+  { id: 'dim-end', name: 'End', order: 30 },
+];
 
 let cache = null;
 store.on(() => { cache = null; });
@@ -117,11 +125,14 @@ export const orderKey = i => (typeof i.data.order === 'number' && Number.isFinit
 const byCreated = (a, b) => orderKey(a) - orderKey(b) || a.data.title.localeCompare(b.data.title);
 
 async function build() {
-  const [rows, sectionRows, biomeRows] = await Promise.all([
+  const [rows, sectionRows, biomeRows, dimRows] = await Promise.all([
     store.list('ideas'),
     store.list('sections'),
     store.list('biomes'),
+    store.list('dimensions'),
   ]);
+
+  const byOrder = (a, b) => a.order - b.order || a.name.localeCompare(b.name);
 
   /* Sections (same rules as task folders) */
   const sections = new Map();
@@ -145,7 +156,6 @@ async function build() {
       seen.add(p);
     }
   }
-  const byOrder = (a, b) => a.order - b.order || a.name.localeCompare(b.name);
   const childrenOf = parent => [...sections.values()].filter(s => s.parent === parent).sort(byOrder);
   const sectionDescendants = id => {
     const out = new Set([id]);
@@ -165,6 +175,25 @@ async function build() {
     return out;
   };
 
+  /* Dimensions (Overworld, Nether, End built-in, plus user-added dimensions) */
+  const dimensions = new Map();
+  for (const b of BUILTIN_DIMENSIONS) {
+    dimensions.set(b.id, { id: b.id, name: b.name, order: b.order, builtin: true, data: { name: b.name, order: b.order }, dirty: false });
+  }
+  for (const r of dimRows) {
+    const d = isPlainObject(r.data) ? r.data : {};
+    const prev = dimensions.get(r.id);
+    dimensions.set(r.id, {
+      id: r.id,
+      name: String(d.name || prev?.name || '').trim() || 'Dimension',
+      order: typeof d.order === 'number' && Number.isFinite(d.order) ? d.order : (prev?.order ?? 1000),
+      builtin: !!prev?.builtin,
+      data: d,
+      dirty: !!r.dirty,
+    });
+  }
+  const dimensionList = () => [...dimensions.values()].sort(byOrder);
+
   /* Biomes */
   const biomes = new Map();
   for (const r of biomeRows) {
@@ -182,10 +211,13 @@ async function build() {
         if (BUBBLE_SIZES.includes(v)) secSize[k] = v;
       }
     }
+    const dimId = typeof d.dimension === 'string' && d.dimension && dimensions.has(d.dimension) ? d.dimension : null;
     biomes.set(r.id, {
       id: r.id,
       name: String(d.name || '').trim() || 'Biome',
       order: typeof d.order === 'number' && Number.isFinite(d.order) ? d.order : 1000,
+      dimension: dimId,
+      picture: typeof d.picture === 'string' && d.picture ? d.picture : null,
       map: mapPoint(d.map),
       size: BUBBLE_SIZES.includes(d.size) ? d.size : 'xl',   // biome bubbles default to Huge
       secMap,
@@ -194,7 +226,13 @@ async function build() {
       dirty: !!r.dirty,
     });
   }
-  const biomeList = () => [...biomes.values()].sort(byOrder);
+  const biomesInDimension = dimId => [...biomes.values()].filter(b => b.dimension === (dimId || null)).sort(byOrder);
+  const biomeList = () => {
+    const out = [];
+    for (const dim of dimensionList()) out.push(...biomesInDimension(dim.id));
+    out.push(...biomesInDimension(null));
+    return out;
+  };
 
   /* Ideas */
   const ideas = new Map();
@@ -228,6 +266,10 @@ async function build() {
     const bs = biomesOf(i);
     return biomeKey === 'none' ? bs.length === 0 : bs.includes(biomeKey);
   };
+  const inDimension = (i, dimId) => {
+    const bs = biomesOf(i);
+    return bs.some(bid => biomes.get(bid)?.dimension === dimId);
+  };
 
   const kids = new Map();
   for (const i of ideas.values()) {
@@ -254,7 +296,7 @@ async function build() {
     return out;
   };
 
-  /** "all", "none", "b:<biomeId>", "b:none", or a section id -> the ideas shown there. */
+  /** "all", "none", "b:<biomeId>", "b:none", "dim:<dimId>", or a section id -> the ideas shown there. */
   function ideasIn(key) {
     const all = [...ideas.values()];
     if (key === 'all' || !key) return all;
@@ -263,6 +305,11 @@ async function build() {
       const bk = key.slice(2);
       if (bk !== 'none' && !biomes.has(bk)) return [];
       return all.filter(i => inBiome(i, bk));
+    }
+    if (key.startsWith('dim:')) {
+      const dimId = key.slice(4);
+      if (!dimensions.has(dimId)) return [];
+      return all.filter(i => inDimension(i, dimId));
     }
     if (!sections.has(key)) return [];
     const ids = sectionDescendants(key);
@@ -280,14 +327,15 @@ async function build() {
   const textOf = (i, wiki) => [i.data.title, ...i.data.body.map(b => plainText(b?.text || b?.caption || '', wiki))].join(' \n ');
 
   return {
-    ideas, sections, biomes,
+    ideas, sections, biomes, dimensions,
     get: id => ideas.get(id) || null,
     section: id => sections.get(id) || null,
     biome: id => biomes.get(id) || null,
-    biomeList,
+    dimension: id => dimensions.get(id) || null,
+    dimensionList, biomesInDimension, biomeList,
     childrenOf, sectionDescendants, tree, path,
     parentOf: id => parentOf.get(id) || null,
-    sectionOf, biomesOf, inBiome, kidsOf, topIdeas, topIdeasInBiome, branch, ideasIn, ideaPath, textOf,
+    sectionOf, biomesOf, inBiome, inDimension, kidsOf, topIdeas, topIdeasInBiome, branch, ideasIn, ideaPath, textOf,
     count: key => ideasIn(key).length,
     /** The ideas next to this one: under the same idea, or straight under the same section. */
     siblingsOf: i => (parentOf.get(i.id) ? kidsOf(parentOf.get(i.id)) : topIdeas(sectionOf(i))),

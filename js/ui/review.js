@@ -22,12 +22,12 @@ import { isDrawingFile, normalizePalette } from '../draw/model.js';
 import { isStampFile } from '../draw/stamps.js';
 
 const COLLECTION_NAMES = {
-  wiki: 'Wiki page', tasks: 'Task', 'task-folders': 'Task folder', ideas: 'Idea', sections: 'Idea section', biomes: 'Biome',
+  wiki: 'Wiki page', tasks: 'Task', 'task-folders': 'Task folder', ideas: 'Idea', sections: 'Idea section', biomes: 'Biome', dimensions: 'Dimension',
   groups: 'Wiki group', templates: 'Wiki template', drawings: 'Drawing', palettes: 'Colour palette', stamps: 'Stamp',
 };
 // Collections whose items own pictures (images/<id>-…; a drawing owns drawings/<id>.png),
 // shown as one entry with them.
-const OWNS_PICTURES = new Set(['wiki', 'tasks', 'ideas', 'drawings', 'stamps']);
+const OWNS_PICTURES = new Set(['wiki', 'tasks', 'ideas', 'biomes', 'drawings', 'stamps']);
 const ownsFile = (e, path) => isFileOfPage(path, e.main.row.id) || filesOfPage(e.main.row.data).has(path)
   || (e.main.row.collection === 'drawings' && isDrawingFile(path, e.main.row.id))
   || (e.main.row.collection === 'stamps' && isStampFile(path, e.main.row.id));
@@ -330,6 +330,7 @@ async function describe(e, gh, base) {
         : kind === 'ideas' ? await ideaDiff(e.status === 'new' ? null : before, after)
         : kind === 'sections' ? await sectionDiff(e.status === 'new' ? null : before, after)
         : kind === 'biomes' ? await biomeDiff(e.status === 'new' ? null : before, after)
+        : kind === 'dimensions' ? await dimensionDiff(e.status === 'new' ? null : before, after)
         : kind === 'drawings' ? await drawingDiff(e.status === 'new' ? null : before, after)
         : kind === 'palettes' ? paletteDiff(e.status === 'new' ? null : before, after, e.main.row.id)
         : kind === 'stamps' ? stampDiff(e.status === 'new' ? null : before, after)
@@ -640,13 +641,30 @@ async function sectionDiff(a, b) {
 }
 
 async function biomeDiff(a, b) {
-  if (!a) return [line('New biome', null, b.name)];
+  const model = await getIdeas();
+  const dimName = id => (id ? model.dimension(id)?.name || id : 'Unsorted');
+  if (!a) {
+    const out = [line('New biome', null, b.name)];
+    if (b.dimension) out.push(line('Dimension', null, dimName(b.dimension)));
+    if (b.picture) out.push(line('Picture', null, 'added'));
+    return out;
+  }
   const out = [];
   if (!same(a.name, b.name)) out.push(line('Name', a.name, b.name));
-  if (a.order !== b.order) out.push(line('Place in the list', null, 'moved'));
+  if ((a.dimension || null) !== (b.dimension || null)) out.push(line('Dimension', dimName(a.dimension), dimName(b.dimension)));
+  if ((a.picture || null) !== (b.picture || null)) out.push(line('Picture', a.picture ? 'set' : 'none', b.picture ? 'set' : 'removed'));
+  if (a.order !== b.order && (a.dimension || null) === (b.dimension || null)) out.push(line('Place in the list', null, 'moved'));
   out.push(...mapLines(a, b, 'xl'));
   if (!same(a.secMap || {}, b.secMap || {})) out.push(line('Section places on mind map', null, 'moved'));
   if (!same(a.secSize || {}, b.secSize || {})) out.push(line('Section sizes on mind map', null, 'changed'));
+  return out;
+}
+
+async function dimensionDiff(a, b) {
+  if (!a) return [line('New dimension', null, b.name)];
+  const out = [];
+  if (!same(a.name, b.name)) out.push(line('Name', a.name, b.name));
+  if (a.order !== b.order) out.push(line('Place in the list', null, 'moved'));
   return out;
 }
 

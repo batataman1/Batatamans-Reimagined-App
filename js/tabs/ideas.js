@@ -82,11 +82,16 @@ export const ideasTab = {
       if (mine !== token) return;
 
       const y = window.scrollY;
+      const prevSide = el.querySelector('.tk-side');
+      if (prevSide) ui.sideScroll = prevSide.scrollTop;
       const focused = document.activeElement;
       const focusKey = el.contains(focused) ? focused?.dataset?.focusKey : null;
       const selection = focusKey ? [focused.selectionStart, focused.selectionEnd] : null;
 
       leaveView = renderIdeasView(el, current, { model, tasks, wiki, drawings, ui }) || null;
+
+      const nextSide = el.querySelector('.tk-side');
+      if (nextSide && typeof ui.sideScroll === 'number') nextSide.scrollTop = ui.sideScroll;
 
       if (keepScroll) window.scrollTo(0, y);
       else if (freshVisit || !scrollByPath.has(current)) window.scrollTo(0, 0);
@@ -114,7 +119,7 @@ export const ideasTab = {
       // Check your changes put things back the way GitHub has them: the mind map's Undo steps
       // would bring the thrown-away versions back, so they go too.
       if (d?.type === 'discarded') ui.mm.undo = [];
-      if (d?.type === 'connection' || editing()) return;
+      if (d?.type === 'connection' || d?.source === 'map-move' || editing()) return;
       clearTimeout(timer);
       // Not while a bubble is being touched on the mind map: that would drop the gesture.
       const later = () => { if (ui.mmBusy) { timer = setTimeout(later, 150); return; } if (!editing()) show({ keepScroll: true }); };

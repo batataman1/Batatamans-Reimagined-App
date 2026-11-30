@@ -1,18 +1,21 @@
-// Where the bubbles of the mind map go (part 2c Ideas + biome-first mind map).
+// Where the bubbles of the mind map go (part 2c Ideas + biomes & dimensions).
 //
-// In "All ideas" (when biomes exist) and in any biome map, the hierarchy is:
-//   All ideas -> Biomes (+ General) -> Sections (all sections, even empty) -> Ideas -> Sub-ideas
-// In a single section's map (or when no biomes exist yet), it shows:
-//   All ideas -> Sections (+ Not sorted) -> Ideas -> Sub-ideas
-//
-// Automatic bubble sizes:
-// - All ideas, Biomes, and Sections (including biome sections) default to Huge ("xl").
-// - Ideas without a manually set size start at Huge ("xl") at depth 0 under their section/biome,
-//   then step down by one size per level: xl -> l -> m -> s -> xs.
+// Modes:
+// - "All ideas" (By biomes, default when biomes exist):
+//     All ideas -> Biomes (+ General) -> Sections (empty included) -> Ideas -> Sub-ideas
+//   When 2+ biomes share an idea, there is ONE single idea bubble, and every biome-section
+//   that contains it draws a solid line to that same bubble (via extraParents / extraChildren).
+// - "All ideas" (By sections, or when no biomes exist):
+//     All ideas -> Sections (+ Not sorted) -> Ideas -> Sub-ideas
+// - A single Dimension ("dim:<id>"):
+//     Dimension -> its Biomes -> Sections -> Ideas -> Sub-ideas
+// - A single Biome ("b:<id>" or "b:none"):
+//     Biome -> Sections -> Ideas -> Sub-ideas
+// - A single Section ("<id>" or "none"):
+//     Section -> Sub-sections & Ideas -> Sub-ideas
 
 import { BUBBLE_SIZES, autoSizeForDepth } from './model.js';
 
-/** How big each bubble size draws: text size and widest line (in map units). */
 export const SIZE_STYLE = {
   xs: { font: 11, width: 110 },
   s: { font: 13, width: 130 },
@@ -22,11 +25,11 @@ export const SIZE_STYLE = {
 };
 const RADIUS = { xs: 42, s: 50, m: 62, l: 80, xl: 100 };
 
-/** The fold id of a node (shared with the list where applicable). */
 export const foldId = n => {
   if (n.kind === 'idea') return n.id;
   if (n.kind === 'section') return `s:${n.id}`;
   if (n.kind === 'none') return 's:none';
+  if (n.kind === 'dimension') return `dim:${n.id}`;
   if (n.kind === 'biome') return `b:${n.id}`;
   if (n.kind === 'bnone') return 'b:none';
   if (n.kind === 'bsection') return `bs:${n.biomeKey}:${n.id}`;
@@ -34,40 +37,82 @@ export const foldId = n => {
   return 'root';
 };
 
-/**
- * The whole world as a tree of nodes.
- * When `key` is "all" (and at least one biome exists) or starts with "b:", builds the
- * biome-first tree: All ideas -> Biomes -> Sections (empty ones included) -> Ideas.
- */
-export function worldTree(model, key = 'all') {
+export function worldTree(model, key = 'all', { groupBy = 'biomes' } = {}) {
   const nodes = new Map();
   const add = (n, parent) => {
     n.parent = parent || null;
     n.children = [];
+    n.extraParents = [];
+    n.extraChildren = [];
     nodes.set(n.key, n);
     parent?.children.push(n);
     return n;
   };
-  const root = add({ key: 'root', kind: 'root', id: null, label: 'All ideas', size: 'xl', saved: { x: 0, y: 0 } }, null);
-  const useBiomes = (key === 'all' && model.biomes.size > 0) || String(key || '').startsWith('b:');
+  const keyStr = String(key || 'all');
+  const isDimKey = keyStr.startsWith('dim:');
+  const isBiomeKey = keyStr.startsWith('b:');
+  const useBiomes = isBiomeKey || isDimKey || (keyStr === 'all' && groupBy !== 'sections' && model.biomes.size > 0);
 
   if (useBiomes) {
-    const seenIdeas = new Set();
-    const addIdeas = (list, parent, depth, biomeKey) => {
+    let root;
+    let biomesToShow;
+    let includeGeneral = false;
+
+    if (isDimKey) {
+      const dimId = keyStr.slice(4);
+      const dim = model.dimension(dimId);
+      if (!dim) return { root: null, nodes, get: () => null, useBiomes: true };
+      root = add({ key: `dim:${dim.id}`, kind: 'dimension', id: dim.id, label: dim.name, size: 'xl', saved: { x: 0, y: 0 }, dimension: dim }, null);
+      biomesToShow = model.biomesInDimension(dim.id);
+    } else {
+      root = add({ key: 'root', kind: 'root', id: null, label: 'All ideas', size: 'xl', saved: { x: 0, y: 0 } }, null);
+      biomesToShow = model.biomeList();
+      if (isBiomeKey) {
+        const bk = keyStr.slice(2);
+        biomesToShow = [...biomesToShow].sort((a, b) => (a.id === bk ? -1 : b.id === bk ? 1 : 0));
+      }
+      includeGeneral = model.ideasIn('b:none').length > 0 || keyStr === 'b:none';
+    }
+
+    const ideaNodes = new Map();
+    const addSubIdeas = (list, parent, depth) => {
       const autoSize = autoSizeForDepth(depth);
       for (const i of list) {
-        const dup = seenIdeas.has(i.id);
-        seenIdeas.add(i.id);
-        const nodeKey = dup ? `i:${i.id}@${biomeKey}` : `i:${i.id}`;
+        if (ideaNodes.has(i.id)) continue;
         const n = add({
-          key: nodeKey, kind: 'idea', id: i.id, biomeKey,
+          key: `i:${i.id}`, kind: 'idea', id: i.id,
           label: i.data.title || '(no title)',
           size: i.data.size || autoSize,
           autoSize,
-          saved: dup ? null : i.data.map,
+          saved: i.data.map,
           idea: i,
         }, parent);
-        addIdeas(model.kidsOf(i.id), n, depth + 1, biomeKey);
+        ideaNodes.set(i.id, n);
+        addSubIdeas(model.kidsOf(i.id), n, depth + 1);
+      }
+    };
+
+    const linkTopIdeas = (list, parentSectionNode) => {
+      const autoSize = autoSizeForDepth(0);
+      for (const i of list) {
+        const existing = ideaNodes.get(i.id);
+        if (existing) {
+          if (existing.parent !== parentSectionNode && !existing.extraParents.includes(parentSectionNode)) {
+            existing.extraParents.push(parentSectionNode);
+            parentSectionNode.extraChildren.push(existing);
+          }
+          continue;
+        }
+        const n = add({
+          key: `i:${i.id}`, kind: 'idea', id: i.id,
+          label: i.data.title || '(no title)',
+          size: i.data.size || autoSize,
+          autoSize,
+          saved: i.data.map,
+          idea: i,
+        }, parentSectionNode);
+        ideaNodes.set(i.id, n);
+        addSubIdeas(model.kidsOf(i.id), n, 1);
       }
     };
 
@@ -79,11 +124,11 @@ export function worldTree(model, key = 'all') {
         label: s.name, size, saved, section: s, biome: biomeObj || null,
       }, parent);
       for (const c of model.childrenOf(s.id)) addBiomeSection(c, n, biomeKey, biomeObj);
-      addIdeas(model.topIdeasInBiome(biomeKey, s.id), n, 0, biomeKey);
+      linkTopIdeas(model.topIdeasInBiome(biomeKey, s.id), n);
     };
 
     const topSections = model.childrenOf(null);
-    for (const b of model.biomeList()) {
+    for (const b of biomesToShow) {
       const bn = add({
         key: `b:${b.id}`, kind: 'biome', id: b.id, biomeKey: b.id,
         label: b.name, size: b.size || 'xl', saved: b.map, biome: b,
@@ -95,12 +140,11 @@ export function worldTree(model, key = 'all') {
           key: `bs:${b.id}:none`, kind: 'bnone-sec', id: 'none', biomeKey: b.id,
           label: 'Not sorted', size: b.secSize?.none || 'xl', saved: b.secMap?.none || null, biome: b,
         }, bn);
-        addIdeas(loose, uns, 0, b.id);
+        linkTopIdeas(loose, uns);
       }
     }
 
-    const genIdeas = model.ideasIn('b:none');
-    if (genIdeas.length || key === 'b:none') {
+    if (includeGeneral) {
       const gn = add({
         key: 'b:none', kind: 'bnone', id: 'none', biomeKey: 'none',
         label: 'General', size: 'xl', saved: null, biome: null,
@@ -112,14 +156,15 @@ export function worldTree(model, key = 'all') {
           key: 'bs:none:none', kind: 'bnone-sec', id: 'none', biomeKey: 'none',
           label: 'Not sorted', size: 'xl', saved: null, biome: null,
         }, gn);
-        addIdeas(loose, uns, 0, 'none');
+        linkTopIdeas(loose, uns);
       }
     }
 
     return { root, nodes, get: k => nodes.get(k) || null, useBiomes: true };
   }
 
-  // Section-based tree (for a single section's map, Not sorted, or when no biomes exist yet).
+  // Section-based tree ("By sections", single section map, Not sorted, or when no biomes exist).
+  const root = add({ key: 'root', kind: 'root', id: null, label: 'All ideas', size: 'xl', saved: { x: 0, y: 0 } }, null);
   const addIdeas = (list, parent, depth) => {
     const autoSize = autoSizeForDepth(depth);
     for (const i of list) {
@@ -141,24 +186,24 @@ export function worldTree(model, key = 'all') {
   };
   for (const s of model.childrenOf(null)) addSection(s, root);
   const loose = model.topIdeas(null);
-  if (loose.length || key === 'none') {
+  if (loose.length || keyStr === 'none') {
     const none = add({ key: 's:none', kind: 'none', id: 'none', label: 'Not sorted', size: 'xl', saved: null }, root);
     addIdeas(loose, none, 0);
   }
   return { root, nodes, get: k => nodes.get(k) || null, useBiomes: false };
 }
 
-/** The node a map is about: "all", "none", "b:<biome>", "b:none" or a section id. */
 export function centerOf(world, key) {
+  if (!world.root) return null;
   if (key === 'all') return world.root;
   if (key === 'none') return world.get('s:none');
   if (String(key || '').startsWith('b:')) return world.get(key);
+  if (String(key || '').startsWith('dim:')) return world.get(key);
   return world.get(`s:${key}`);
 }
 
 export const radiusOf = n => RADIUS[n.size] || RADIUS.m;
 
-/** Every node of a branch (the node itself first). */
 export function branchNodes(n) {
   const out = [];
   const walk = x => { out.push(x); x.children.forEach(walk); };
@@ -166,14 +211,10 @@ export function branchNodes(n) {
   return out;
 }
 
-/**
- * Places for every node: saved ones where they are, the others around their main bubble.
- * `localPos` holds per-device saved positions for virtual nodes (Not sorted, General, etc.).
- * Returns Map key -> { x, y }.
- */
 export function placeAll(world, localPos = {}) {
   const pos = new Map();
-  pos.set('root', { x: 0, y: 0 });
+  if (!world.root) return pos;
+  pos.set(world.root.key, { x: 0, y: 0 });
   const savedOf = k => {
     if (k.kind === 'none') return localPos.nonePos || null;
     if (k.kind === 'bnone') return localPos.bnonePos || null;
@@ -188,7 +229,7 @@ export function placeAll(world, localPos = {}) {
     const count = kids.length;
     if (!count) return;
     let angleOf, dist;
-    if (n.kind === 'root') {
+    if (n === world.root) {
       angleOf = i => -Math.PI / 2 + (2 * Math.PI * i) / count;
       dist = Math.max(360 + count * 18, (count * 260) / (2 * Math.PI));
     } else {
@@ -212,13 +253,37 @@ export function placeAll(world, localPos = {}) {
     });
   };
   walk(world.root);
+
+  const shiftUnsaved = (n, dx, dy) => {
+    for (const c of n.children) {
+      if (!savedOf(c)) {
+        const cp = pos.get(c.key);
+        if (cp) pos.set(c.key, { x: Math.round(cp.x + dx), y: Math.round(cp.y + dy) });
+        shiftUnsaved(c, dx, dy);
+      }
+    }
+  };
+  const sharedCount = new Map();
+  for (const n of world.nodes.values()) {
+    if (n.kind !== 'idea' || savedOf(n) || !n.extraParents?.length) continue;
+    const parents = [n.parent, ...n.extraParents].filter(p => p && pos.has(p.key));
+    if (parents.length < 2) continue;
+    const avgX = parents.reduce((s, p) => s + pos.get(p.key).x, 0) / parents.length;
+    const avgY = parents.reduce((s, p) => s + pos.get(p.key).y, 0) / parents.length;
+    const len = Math.hypot(avgX, avgY) || 1;
+    const pairKey = parents.map(p => p.key).sort().join('|');
+    const idx = sharedCount.get(pairKey) || 0;
+    sharedCount.set(pairKey, idx + 1);
+    const outDist = 220 + idx * 140;
+    const nx = Math.round(avgX + (avgX / len) * outDist);
+    const ny = Math.round(avgY + (avgY / len) * outDist);
+    const old = pos.get(n.key);
+    pos.set(n.key, { x: nx, y: ny });
+    if (old) shiftUnsaved(n, nx - old.x, ny - old.y);
+  }
   return pos;
 }
 
-/**
- * Tidy up: neat rings around the map's centre bubble (which stays where it is). Every branch
- * gets a slice of the circle as wide as the number of bubbles at its ends, so nothing crowds.
- */
 export function tidyLayout(center, at) {
   const leaves = new Map();
   const count = n => {
@@ -245,7 +310,6 @@ export function tidyLayout(center, at) {
   return out;
 }
 
-/** A free spot for a new bubble next to `n`, away from its other bubbles. */
 export function freeSpot(n, pos) {
   const p = pos.get(n.key);
   const g = n.parent ? pos.get(n.parent.key) : null;

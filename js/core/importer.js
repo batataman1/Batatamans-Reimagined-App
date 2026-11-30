@@ -29,6 +29,7 @@ export const COLLECTIONS = {
   ideas: 'Idea',
   sections: 'Idea section',
   biomes: 'Biome',
+  dimensions: 'Dimension',
 };
 
 export function parseImportText(text) {

@@ -53,29 +53,42 @@ export function mapScreen(ctx, key, addRow = null) {
   const st = ui.mm;
   if (st.key !== key) Object.assign(st, { key, selected: new Set(), selectMode: false, pending: null, last: null });
 
-  const world = worldTree(model, key);
+  const canGroupToggle = key === 'all' && model.biomes.size > 0;
+  const mapGroup = canGroupToggle && ui.prefs.mapGroup === 'sections' ? 'sections' : 'biomes';
+  const viewKey = canGroupToggle && mapGroup === 'sections' ? 'all:sections' : key;
+
+  const world = worldTree(model, key, { groupBy: mapGroup });
   const center = centerOf(world, key);
   if (!center) return null;
   const pos = placeAll(world, ui.prefs);
-  for (const k of [...st.selected]) if (!world.get(k) || k === 'root') st.selected.delete(k);
+  const isAnchor = n => !n || n.kind === 'root' || n.kind === 'dimension';
+  for (const k of [...st.selected]) {
+    const wn = world.get(k);
+    if (!wn || isAnchor(wn)) st.selected.delete(k);
+  }
 
-  /* Which bubbles show: the centre and everything below it, except under folded bubbles */
+  /* Which bubbles show: the centre and everything below it, except under folded bubbles.
+     Includes shared ideas linked via extraChildren (deduplicated via seenVis). */
   const visible = [];
+  const seenVis = new Set();
   const walk = (n, isCenter) => {
+    if (seenVis.has(n.key)) return;
+    seenVis.add(n.key);
     visible.push(n);
     if (!isCenter && ui.isFolded(foldId(n))) return;
     n.children.forEach(k => walk(k, false));
+    (n.extraChildren || []).forEach(k => walk(k, false));
   };
   walk(center, true);
   const shown = new Set(visible.map(n => n.key));
 
   /* The view (zoom and position), remembered per map on this device */
   ui.prefs.mapViews ||= {};
-  let view = ui.prefs.mapViews[key] ? { ...ui.prefs.mapViews[key] } : null;
+  let view = ui.prefs.mapViews[viewKey] ? { ...ui.prefs.mapViews[viewKey] } : null;
   let saveTimer = null, forgetView = false;
   const keepView = () => {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => { ui.prefs.mapViews[key] = { ...view }; ui.savePrefs(); }, 300);
+    saveTimer = setTimeout(() => { ui.prefs.mapViews[viewKey] = { ...view }; ui.savePrefs(); }, 300);
   };
 
   /* ---------- Drawing ---------- */
@@ -92,27 +105,46 @@ export function mapScreen(ctx, key, addRow = null) {
 
   const tasksOf = n => (n.kind === 'idea' ? tasks.linkedTo('ideas', n.id) : []);
 
+  const totalUnder = n => {
+    const s = new Set();
+    const go = x => {
+      for (const k of [...x.children, ...(x.extraChildren || [])]) {
+        if (s.has(k.key)) continue;
+        s.add(k.key);
+        go(k);
+      }
+    };
+    go(n);
+    return s.size;
+  };
+
   for (const n of visible) {
     const p = pos.get(n.key);
-    const folded = n !== center && n.children.length > 0 && ui.isFolded(foldId(n));
+    const underCount = n !== center ? totalUnder(n) : 0;
+    const folded = underCount > 0 && ui.isFolded(foldId(n));
     const made = tasksOf(n);
     const done = made.length > 0 && made.every(t => t.data.status === 'done');
     const more = h('button', {
       type: 'button', class: 'mm-more', 'aria-label': `More for ${n.label}`, title: 'Menu',
       onclick: e => { e.stopPropagation(); bubbleMenu(n, more); },
     }, '⋯');
-    const fold = n !== center && n.children.length ? h('button', {
+    const fold = underCount ? h('button', {
       type: 'button', class: 'mm-fold', 'aria-expanded': String(!folded),
       'aria-label': `${folded ? 'Show' : 'Hide'} what's below ${n.label}`, title: folded ? 'Show what is below' : 'Fold away what is below',
       onclick: e => { e.stopPropagation(); ui.toggleFold(foldId(n)); },
-    }, folded ? `+${branchNodes(n).length - 1}` : '−') : null;
+    }, folded ? `+${underCount}` : '−') : null;
+    const extraCls = n.kind === 'bsection' ? ' mm-section'
+      : n.kind === 'bnone' ? ' mm-biome mm-none'
+      : n.kind === 'bnone-sec' ? ' mm-section mm-none'
+      : n.kind === 'dimension' ? ' mm-root'
+      : '';
     const b = h('div', {
-      class: `mm-b mm-${n.kind}${n.kind === 'bsection' ? ' mm-section' : n.kind === 'bnone' ? ' mm-biome mm-none' : n.kind === 'bnone-sec' ? ' mm-section mm-none' : ''} size-${n.size || 'm'}${n === center ? ' mm-center' : ''}`,
+      class: `mm-b mm-${n.kind}${extraCls} size-${n.size || 'm'}${n === center ? ' mm-center' : ''}`,
       dataset: { key: n.key },
     },
       h('span', { class: 'mm-text', text: n.label }),
       made.length ? h('span', { class: `mm-task${done ? ' done' : ''}`, title: done ? 'Made into a task (done)' : 'Made into a task' }, icon('tasks', { size: 12 })) : null,
-      n.kind === 'root' ? null : more,
+      isAnchor(n) ? null : more,
       fold);
     b.style.left = `${p.x}px`;
     b.style.top = `${p.y}px`;
@@ -206,9 +238,15 @@ export function mapScreen(ctx, key, addRow = null) {
     clear(lines);
     let boxesNow = null;   // worked out only when there's an arrow to place
     for (const n of visible) {
-      if (n === center || !n.parent || !shown.has(n.parent.key)) continue;
-      const a = pos.get(n.parent.key), b = pos.get(n.key);
-      lines.append(svg('line', { class: 'mm-line', x1: a.x, y1: a.y, x2: b.x, y2: b.y }));
+      if (n !== center && n.parent && shown.has(n.parent.key)) {
+        const a = pos.get(n.parent.key), b = pos.get(n.key);
+        lines.append(svg('line', { class: 'mm-line', x1: a.x, y1: a.y, x2: b.x, y2: b.y }));
+      }
+      for (const ep of n.extraParents || []) {
+        if (!shown.has(ep.key)) continue;
+        const a = pos.get(ep.key), b = pos.get(n.key);
+        lines.append(svg('line', { class: 'mm-line', x1: a.x, y1: a.y, x2: b.x, y2: b.y }));
+      }
     }
     for (const n of visible) {
       if (n.kind !== 'idea') continue;
@@ -270,9 +308,19 @@ export function mapScreen(ctx, key, addRow = null) {
       b.classList.toggle('is-src', st.pending?.key === k);
     }
     viewport.classList.toggle('is-picking', !!st.pending);
+    const groupSeg = canGroupToggle ? h('div', { class: 'seg mm-group-seg', role: 'group', 'aria-label': 'Mind map layout' },
+      h('button', {
+        type: 'button', class: 'seg-btn', 'aria-pressed': String(mapGroup === 'biomes'),
+        onclick: () => { if (mapGroup !== 'biomes') { ui.prefs.mapGroup = 'biomes'; ui.savePrefs(); ui.redraw(); } },
+      }, 'By biomes'),
+      h('button', {
+        type: 'button', class: 'seg-btn', 'aria-pressed': String(mapGroup === 'sections'),
+        onclick: () => { if (mapGroup !== 'sections') { ui.prefs.mapGroup = 'sections'; ui.savePrefs(); ui.redraw(); } },
+      }, 'By sections')) : null;
     clear(tools,
       tool('Undo', 'undo', undo, { text: 'Undo', disabled: !st.undo.length }),
       tool('Tidy up this map', 'sparkle', tidy, { text: 'Tidy up' }),
+      groupSeg,
       h('span', { class: 'mm-tools-gap' }),
       tool('Zoom out', null, () => zoomMiddle(1 / 1.25), { text: '−' }),
       tool('Zoom in', null, () => zoomMiddle(1.25), { text: '+' }),
@@ -290,7 +338,7 @@ export function mapScreen(ctx, key, addRow = null) {
         h('span', { class: 'mm-bar-actions' },
           last && last.children.length ? h('button', {
             type: 'button', class: 'btn btn-small',
-            onclick: () => { for (const x of branchNodes(last)) if (x.kind !== 'root') st.selected.add(x.key); drawBars(); },
+            onclick: () => { for (const x of branchNodes(last)) if (!isAnchor(x)) st.selected.add(x.key); drawBars(); },
           }, `Select everything in this branch`) : null,
           st.selected.size ? h('button', { type: 'button', class: 'btn btn-small btn-quiet', onclick: () => { st.selected.clear(); drawBars(); } }, 'Clear') : null,
           h('button', { type: 'button', class: 'btn btn-small btn-primary', onclick: () => { st.selectMode = false; st.selected.clear(); drawBars(); } }, 'Done'))));
@@ -337,35 +385,39 @@ export function mapScreen(ctx, key, addRow = null) {
   async function undo() {
     const op = st.undo.pop();
     if (!op) return;
+    ui.mmBusy = true;
     try {
+      let anyRecord = false;
       for (const it of op.items) {
         if (it.pref) { ui.prefs[it.pref] = it.data; ui.savePrefs(); }
-        else if (it.data) await store.put(it.collection, it.id, it.data);
+        else if (it.data) { await store.put(it.collection, it.id, it.data, { silent: true }); anyRecord = true; }
       }
+      if (anyRecord) store.emit({ type: 'record', collection: 'ideas' });
+      else ui.redraw();
       toast(`Undone: ${op.label}.`);
-      if (op.items.every(it => it.pref)) ui.redraw();
     } catch (err) { errorDialog(err, "That couldn't be undone"); }
+    finally { ui.mmBusy = false; }
     drawBars();
   }
-  async function writeIdea(id, change) {
+  async function writeIdea(id, change, opts) {
     const row = await store.get('ideas', id);
-    if (row) await store.put('ideas', id, storableIdea({ ...row.data, ...change }));
+    if (row) await store.put('ideas', id, storableIdea({ ...row.data, ...change }), opts);
   }
-  async function writeSection(id, change) {
+  async function writeSection(id, change, opts) {
     const row = await store.get('sections', id);
     if (!row) return;
     const data = { ...row.data, ...change };
     if (data.size === 'xl') delete data.size;
-    await store.put('sections', id, data);
+    await store.put('sections', id, data, opts);
   }
-  async function writeBiome(id, change) {
+  async function writeBiome(id, change, opts) {
     const row = await store.get('biomes', id);
     if (!row) return;
     const data = { ...row.data, ...change };
     if (data.size === 'xl') delete data.size;
-    await store.put('biomes', id, data);
+    await store.put('biomes', id, data, opts);
   }
-  async function writeBiomeSection(biomeId, secId, { map, size }) {
+  async function writeBiomeSection(biomeId, secId, { map, size }, opts) {
     const row = await store.get('biomes', biomeId);
     if (!row) return;
     const data = { ...row.data };
@@ -377,14 +429,15 @@ export function mapScreen(ctx, key, addRow = null) {
       if (Object.keys(next).length) data.secSize = next;
       else delete data.secSize;
     }
-    await store.put('biomes', biomeId, data);
+    await store.put('biomes', biomeId, data, opts);
   }
-  async function writePlace(n, p) {
+  async function writePlace(n, p, opts) {
     const at = { x: Math.round(p.x), y: Math.round(p.y) };
-    if (n.kind === 'idea') await writeIdea(n.id, { map: at });
-    else if (n.kind === 'section') await writeSection(n.id, { map: at });
-    else if (n.kind === 'biome') await writeBiome(n.id, { map: at });
-    else if ((n.kind === 'bsection' || n.kind === 'bnone-sec') && n.biome) await writeBiomeSection(n.biome.id, n.id, { map: at });
+    n.saved = at;
+    if (n.kind === 'idea') await writeIdea(n.id, { map: at }, opts);
+    else if (n.kind === 'section') await writeSection(n.id, { map: at }, opts);
+    else if (n.kind === 'biome') await writeBiome(n.id, { map: at }, opts);
+    else if ((n.kind === 'bsection' || n.kind === 'bnone-sec') && n.biome) await writeBiomeSection(n.biome.id, n.id, { map: at }, opts);
     else if ((n.kind === 'bsection' || n.kind === 'bnone-sec') && n.biomeKey === 'none') {
       ui.prefs.genSecMap = { ...(ui.prefs.genSecMap || {}), [n.id]: at };
       ui.savePrefs();
@@ -393,17 +446,23 @@ export function mapScreen(ctx, key, addRow = null) {
     else if (n.kind === 'bnone') { ui.prefs.bnonePos = at; ui.savePrefs(); }
   }
   const isLocalOnly = n => n.kind === 'none' || n.kind === 'bnone' || ((n.kind === 'bsection' || n.kind === 'bnone-sec') && n.biomeKey === 'none');
-  /** Save the places of moved bubbles. Bubbles right below them that were placed automatically
-   *  are pinned where they are, so they don't follow (only the moved bubbles move). */
+  /** Save moved bubbles silently (no DOM teardown, no flicker or snap-back). */
   async function savePlaces(nodes, label) {
     const all = new Set(nodes);
     for (const n of nodes) for (const c of n.children) if (!c.saved && !isLocalOnly(c)) all.add(c);
-    const list = [...all].filter(n => n.kind !== 'root');
+    const list = [...all].filter(n => !isAnchor(n));
+    ui.mmBusy = true;
     try {
       remember(label, await snapshot(list));
-      for (const n of list) await writePlace(n, pos.get(n.key));
-      if (list.every(isLocalOnly)) ui.redraw();
+      drawBars();
+      let anyRecord = false;
+      for (const n of list) {
+        if (!isLocalOnly(n)) anyRecord = true;
+        await writePlace(n, pos.get(n.key), { silent: true });
+      }
+      if (anyRecord) store.emit({ type: 'record', collection: 'ideas', source: 'map-move' });
     } catch (err) { errorDialog(err, "The new places couldn't be saved"); }
+    finally { ui.mmBusy = false; }
   }
 
   async function tidy() {
@@ -414,17 +473,23 @@ export function mapScreen(ctx, key, addRow = null) {
     });
     if (!ok) return;
     const places = tidyLayout(center, pos.get(center.key));
-    const list = [...places.keys()].map(k => world.get(k)).filter(n => n.kind !== 'root');
+    const list = [...places.keys()].map(k => world.get(k)).filter(n => !isAnchor(n));
+    ui.mmBusy = true;
     try {
       remember('Tidy up', await snapshot(list));
-      // Fit the tidied map when it's drawn again.
       forgetView = true;
       clearTimeout(saveTimer);
-      delete ui.prefs.mapViews[key];
+      delete ui.prefs.mapViews[viewKey];
       ui.savePrefs();
-      for (const n of list) await writePlace(n, places.get(n.key));
-      ui.redraw();
+      let anyRecord = false;
+      for (const n of list) {
+        if (!isLocalOnly(n)) anyRecord = true;
+        await writePlace(n, places.get(n.key), { silent: true });
+      }
+      if (anyRecord) store.emit({ type: 'record', collection: 'ideas' });
+      else ui.redraw();
     } catch (err) { errorDialog(err, "The map couldn't be tidied"); }
+    finally { ui.mmBusy = false; }
   }
 
   /* ---------- Bubble menus ---------- */
@@ -615,7 +680,7 @@ export function mapScreen(ctx, key, addRow = null) {
       return;
     }
     // A new main bubble
-    if (n.kind === 'root') { toast('Tap an idea or a section.'); return; }
+    if (isAnchor(n)) { toast('Tap an idea or a section.'); return; }
     if (n === from || branchNodes(from).includes(n)) { toast("It can't go under itself or the ideas below it."); return; }
     st.pending = null;
     drawBars();
@@ -640,7 +705,7 @@ export function mapScreen(ctx, key, addRow = null) {
 
   function tap(n, add) {
     if (st.pending) { finishPending(n); return; }
-    if (n.kind === 'root') { if (!st.selectMode) { st.selected.clear(); drawBars(); } return; }
+    if (isAnchor(n)) { if (!st.selectMode) { st.selected.clear(); drawBars(); } return; }
     if (st.selectMode || add) {
       if (st.selected.has(n.key)) st.selected.delete(n.key); else st.selected.add(n.key);
     } else if (st.selected.size === 1 && st.selected.has(n.key)) {
@@ -655,7 +720,7 @@ export function mapScreen(ctx, key, addRow = null) {
     if (g !== gesture || gesture.moved) return;
     gesture.long = true;
     const n = world.get(gesture.key);
-    if (!n || n.kind === 'root' || st.pending) return;
+    if (!n || isAnchor(n) || st.pending) return;
     if (!st.selectMode) { st.selectMode = true; st.selected = new Set(); }
     st.selected.add(n.key);
     st.last = n.key;
@@ -697,12 +762,12 @@ export function mapScreen(ctx, key, addRow = null) {
     const hit = e.target.closest?.('.mm-link-hit');
     if (hit && !n) {
       g = { kind: 'pan', x0: p.x, y0: p.y, v0: { ...view }, moved: false, link: { from: hit.dataset.from, to: hit.dataset.to } };
-    } else if (n && n.kind !== 'root') {
+    } else if (n && !isAnchor(n)) {
       g = { kind: 'bubble', key: n.key, x0: p.x, y0: p.y, moved: false, long: false, add: e.shiftKey || e.ctrlKey || e.metaKey };
       const mine = g;
       g.timer = setTimeout(() => longPress(mine), LONG_PRESS);
     } else {
-      g = { kind: 'pan', x0: p.x, y0: p.y, v0: { ...view }, moved: false, root: n?.kind === 'root' ? n : null };
+      g = { kind: 'pan', x0: p.x, y0: p.y, v0: { ...view }, moved: false, root: isAnchor(n) ? n : null };
     }
   });
   viewport.addEventListener('pointermove', e => {
@@ -744,9 +809,10 @@ export function mapScreen(ctx, key, addRow = null) {
   const end = e => {
     if (!pts.has(e.pointerId)) return;
     pts.delete(e.pointerId);
-    if (!pts.size) ui.mmBusy = false;
     const gesture = g;
-    if (!gesture) return;
+    if (!gesture) { if (!pts.size) ui.mmBusy = false; return; }
+    const willSave = gesture.kind === 'bubble' && gesture.moved && e.type !== 'pointercancel';
+    if (!pts.size && !willSave) ui.mmBusy = false;
     if (gesture.kind === 'pinch') {
       if (pts.size < 2) { g = null; keepView(); }
       return;
@@ -855,7 +921,7 @@ export function mapScreen(ctx, key, addRow = null) {
     },
     cleanup() {
       clearTimeout(saveTimer);
-      if (view && !forgetView) { ui.prefs.mapViews[key] = { ...view }; ui.savePrefs(); }
+      if (view && !forgetView) { ui.prefs.mapViews[viewKey] = { ...view }; ui.savePrefs(); }
       removeEventListener('resize', onResize);
       ui.mmBusy = false;
       document.removeEventListener('pointerdown', onOutside, true);

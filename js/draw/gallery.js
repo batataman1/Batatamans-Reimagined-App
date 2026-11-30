@@ -65,7 +65,7 @@ export function galleryContent(ctx, key) {
     const s = d.data.section && model.section(d.data.section);
     return s ? model.path(s.id).map(x => x.name).join(' › ') : 'Not sorted';
   };
-  const section = key === 'all' || key === 'none' || String(key).startsWith('b:') ? null : key;
+  const section = key === 'all' || key === 'none' || String(key).startsWith('b:') || String(key).startsWith('dim:') ? null : key;
   return h('div', { class: 'dg' },
     list.length
       ? h('div', { class: 'dg-grid' }, list.map(d => drawingCard(d, ctx, { where: (key === 'all' || d.data.section !== section) ? where(d) : '' })))

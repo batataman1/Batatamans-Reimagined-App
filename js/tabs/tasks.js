@@ -67,12 +67,17 @@ export const tasksTab = {
       ui.ideas = ideas;   // for the names of linked ideas
 
       const y = window.scrollY;
+      const prevSide = el.querySelector('.tk-side');
+      if (prevSide) ui.sideScroll = prevSide.scrollTop;
       const focused = document.activeElement;
       const focusKey = el.contains(focused) ? focused?.dataset?.focusKey : null;
       const selection = focusKey ? [focused.selectionStart, focused.selectionEnd] : null;
       const boardX = el.querySelector('.tb-board')?.scrollLeft || 0;
 
       leaveView = renderTasksView(el, current, model, wiki, ui) || null;
+
+      const nextSide = el.querySelector('.tk-side');
+      if (nextSide && typeof ui.sideScroll === 'number') nextSide.scrollTop = ui.sideScroll;
 
       if (keepScroll) {
         window.scrollTo(0, y);
