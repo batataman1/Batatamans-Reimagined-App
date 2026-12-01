@@ -37,7 +37,7 @@ const ZOOM_MIN = 0.2, ZOOM_MAX = 3;
 const LONG_PRESS = 500;
 // Arrow connections: small arrowheads about every ARROW_EVERY map units along the line, where no
 // bubble covers it (ARROW_GAP = room left around a bubble, for its outline and fold button).
-const ARROW_LEN = 13, ARROW_WIDTH = 11, ARROW_EVERY = 46, ARROW_MAX = 30, ARROW_GAP = 12;
+const ARROW_LEN = 13, ARROW_WIDTH = 11, ARROW_EVERY = 46, ARROW_MAX = 120, ARROW_GAP = 12;
 
 /** Map state kept while the Ideas tab is open (not saved). */
 export function mapState() {
@@ -188,8 +188,8 @@ export function mapScreen(ctx, key, addRow = null) {
     const lx0 = Math.min(a.x, b.x, c.x), lx1 = Math.max(a.x, b.x, c.x), ly0 = Math.min(a.y, b.y, c.y), ly1 = Math.max(a.y, b.y, c.y);
     const near = allBoxes.filter(q => q.x1 > lx0 && q.x0 < lx1 && q.y1 > ly0 && q.y0 < ly1);
     const covered = p => near.some(q => p.x > q.x0 && p.x < q.x1 && p.y > q.y0 && p.y < q.y1);
-    // Points along the line, about every 5 map units, with the distance from the start.
-    const N = Math.max(24, Math.min(240, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 5)));
+    // Points along the line, about every 5 map units (up to 480 samples for very long lines).
+    const N = Math.max(24, Math.min(480, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 5)));
     const pts = [], len = [0];
     for (let i = 0; i <= N; i++) pts.push(at(i / N));
     for (let i = 1; i <= N; i++) len.push(len[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
@@ -201,10 +201,14 @@ export function mapScreen(ctx, key, addRow = null) {
       if (free && runStart < 0) runStart = i;
       if (!free && runStart >= 0) { open.push([len[runStart], len[i - 1]]); runStart = -1; }
     }
+    // Distribute arrows evenly across EVERY open stretch all the way from start to end;
+    // on ultra-long lines, gently widen spacing rather than stopping halfway.
+    const totalOpen = open.reduce((sum, [s0, s1]) => sum + (s1 - s0 >= ARROW_LEN + 4 ? s1 - s0 : 0), 0);
+    const every = Math.max(ARROW_EVERY, totalOpen / ARROW_MAX);
     const spots = [];
     for (const [s0, s1] of open) {
       if (s1 - s0 < ARROW_LEN + 4) continue;
-      const count = Math.max(1, Math.floor((s1 - s0) / ARROW_EVERY));
+      const count = Math.max(1, Math.floor((s1 - s0) / every));
       for (let k = 0; k < count; k++) spots.push(s0 + ((s1 - s0) * (k + 0.5)) / count);
     }
     if (!spots.length) {
@@ -212,7 +216,7 @@ export function mapScreen(ctx, key, addRow = null) {
       spots.push(best ? (best[0] + best[1]) / 2 : len[N] / 2);
     }
     const out = [];
-    for (const s of spots.slice(0, ARROW_MAX)) {
+    for (const s of spots) {
       let j = 0;
       while (j < N - 1 && len[j + 1] < s) j++;
       const seg = len[j + 1] - len[j] || 1;
@@ -272,23 +276,42 @@ export function mapScreen(ctx, key, addRow = null) {
   drawLines();
 
   const applyView = () => { worldEl.style.transform = `translate(${view.tx}px, ${view.ty}px) scale(${view.k})`; };
+  function mapBounds() {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const c = pos.get(center.key) || { x: 0, y: 0 };
+    let maxDx = 120, maxDy = 120;
+    for (const n of visible) {
+      const p = pos.get(n.key);
+      const bx = boxOf(n);
+      const w = bx.hw + 20, hh = bx.hh + 20;
+      x0 = Math.min(x0, p.x - w); x1 = Math.max(x1, p.x + w);
+      y0 = Math.min(y0, p.y - hh); y1 = Math.max(y1, p.y + hh);
+      maxDx = Math.max(maxDx, Math.abs(p.x - c.x) + w);
+      maxDy = Math.max(maxDy, Math.abs(p.y - c.y) + hh);
+    }
+    return { x0, y0, x1, y1, maxDx, maxDy };
+  }
+  /** Maximum zoom-out reaches all the way to where the farthest node from the center fits inside the view. */
+  function minZoom() {
+    const r = viewport.getBoundingClientRect();
+    if (!r.width || !r.height) return ZOOM_MIN;
+    const b = mapBounds();
+    const fitBox = Math.min((r.width - 40) / Math.max(1, b.x1 - b.x0), (r.height - 40) / Math.max(1, b.y1 - b.y0));
+    const fitRadius = Math.min((r.width - 40) / (2 * b.maxDx), (r.height - 40) / (2 * b.maxDy));
+    return Math.max(0.015, Math.min(ZOOM_MIN, fitBox, fitRadius));
+  }
   function fit() {
     const r = viewport.getBoundingClientRect();
     if (!r.width || !r.height) return;
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const n of visible) {
-      const p = pos.get(n.key);
-      const w = (SIZE_STYLE[n.size] || SIZE_STYLE.m).width / 2 + 10, hh = radiusOf(n) * 0.6;
-      x0 = Math.min(x0, p.x - w); x1 = Math.max(x1, p.x + w); y0 = Math.min(y0, p.y - hh); y1 = Math.max(y1, p.y + hh);
-    }
-    const k = Math.max(ZOOM_MIN, Math.min(1.1, (r.width - 32) / (x1 - x0), (r.height - 32) / (y1 - y0)));
-    view = { k, tx: r.width / 2 - ((x0 + x1) / 2) * k, ty: r.height / 2 - ((y0 + y1) / 2) * k };
+    const b = mapBounds();
+    const k = Math.max(minZoom(), Math.min(1.1, (r.width - 36) / Math.max(1, b.x1 - b.x0), (r.height - 36) / Math.max(1, b.y1 - b.y0)));
+    view = { k, tx: r.width / 2 - ((b.x0 + b.x1) / 2) * k, ty: r.height / 2 - ((b.y0 + b.y1) / 2) * k };
     forgetView = false;
     applyView();
     keepView();
   }
   function zoomAt(f, cx, cy) {
-    const k = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, view.k * f));
+    const k = Math.max(minZoom(), Math.min(ZOOM_MAX, view.k * f));
     view = { k, tx: cx - ((cx - view.tx) * k) / view.k, ty: cy - ((cy - view.ty) * k) / view.k };
     applyView();
     keepView();
@@ -780,7 +803,7 @@ export function mapScreen(ctx, key, addRow = null) {
       const [a, b] = [...pts.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y);
       const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-      const k = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, g.v0.k * (d / g.d0)));
+      const k = Math.max(minZoom(), Math.min(ZOOM_MAX, g.v0.k * (d / g.d0)));
       const wx = (g.mx - g.v0.tx) / g.v0.k, wy = (g.my - g.v0.ty) / g.v0.k;
       view = { k, tx: mx - wx * k, ty: my - wy * k };
       applyView();

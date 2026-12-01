@@ -231,7 +231,7 @@ export function placeAll(world, localPos = {}) {
     let angleOf, dist;
     if (n === world.root) {
       angleOf = i => -Math.PI / 2 + (2 * Math.PI * i) / count;
-      dist = Math.max(360 + count * 18, (count * 260) / (2 * Math.PI));
+      dist = Math.max(320, (count * 225) / (2 * Math.PI));
     } else {
       const g = n.parent ? pos.get(n.parent.key) : null;
       const base = g && (g.x !== p.x || g.y !== p.y) ? Math.atan2(p.y - g.y, p.x - g.x) : -Math.PI / 2;
@@ -291,22 +291,57 @@ export function tidyLayout(center, at) {
     leaves.set(n.key, v);
     return v;
   };
-  const total = count(center);
-  const ring1 = Math.max(280, (total * 165) / (2 * Math.PI));
-  const ringAt = d => ring1 + (d - 1) * 260;
-  const out = new Map();
+  count(center);
+
+  // Assign angular slices depth-by-depth. On wide root rings (>= 6 direct children, e.g. biomes),
+  // blend leaf share with equal share so biomes stay evenly spaced around the center without
+  // bunching empty biomes together, while busier branches still get extra room.
+  const byDepth = new Map();
   const assign = (n, a0, a1, depth) => {
+    const kids = n.children;
+    if (!kids.length) return;
+    const weights = depth === 0 && kids.length >= 6
+      ? kids.map(k => 0.55 * (leaves.get(k.key) / leaves.get(n.key)) + 0.45 / kids.length)
+      : kids.map(k => leaves.get(k.key));
+    const wsum = weights.reduce((s, w) => s + w, 0) || 1;
     let a = a0;
-    for (const k of n.children) {
-      const share = ((a1 - a0) * leaves.get(k.key)) / leaves.get(n.key);
+    kids.forEach((k, idx) => {
+      const share = ((a1 - a0) * weights[idx]) / wsum;
       const mid = a + share / 2;
-      const r = ringAt(depth + 1);
-      out.set(k.key, { x: Math.round(at.x + Math.cos(mid) * r), y: Math.round(at.y + Math.sin(mid) * r) });
+      if (!byDepth.has(depth + 1)) byDepth.set(depth + 1, []);
+      byDepth.get(depth + 1).push({ node: k, mid, share });
       assign(k, a, a + share, depth + 1);
       a += share;
-    }
+    });
   };
   assign(center, -Math.PI / 2, (3 * Math.PI) / 2, 0);
+
+  // Compute each ring's radius from ONLY the nodes at that depth, so Ring 1 (e.g. biomes) stays
+  // compact and close to the center while lines extend further out to Ring 2 (categories) and beyond.
+  const out = new Map();
+  let prevOuter = 0;
+  const depths = [...byDepth.keys()].sort((a, b) => a - b);
+  for (const d of depths) {
+    const ring = byDepth.get(d);
+    const n = ring.length;
+    const minStep = d === 1 ? 320 : d === 2 ? 480 : d === 3 ? 420 : 340;
+    const arcPerNode = d === 1 ? 225 : d === 2 ? 175 : 160;
+    const rCount = (n * arcPerNode) / (2 * Math.PI);
+    const minShare = Math.min(...ring.map(x => x.share));
+    const rTight = n > 1 ? Math.min(rCount * 1.15, 130 / Math.max(minShare, 0.02)) : 0;
+    // On dense rings (>= 30 bubbles, e.g. all biome categories), alternate +/- 65px radially
+    // so neighboring wide labels don't collide at the top and bottom of the circle.
+    const stagger = n >= 30 ? 65 : 0;
+    const baseR = Math.max(prevOuter + minStep + stagger, rCount, rTight);
+    ring.forEach((item, idx) => {
+      const r = stagger ? baseR + (idx % 2 === 0 ? -stagger : stagger) : baseR;
+      out.set(item.node.key, {
+        x: Math.round(at.x + Math.cos(item.mid) * r),
+        y: Math.round(at.y + Math.sin(item.mid) * r),
+      });
+    });
+    prevOuter = baseR + stagger;
+  }
   return out;
 }
 
