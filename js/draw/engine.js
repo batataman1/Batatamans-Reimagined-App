@@ -17,7 +17,7 @@
 //   - the polygon (corners added one tap at a time), the gradient, the effect brush and stamps;
 //   - "wrap" (Tiles shown): drawing past an edge comes back in on the other side.
 
-import { hexToRgb, rgbToHex, grayOf } from './model.js';
+import { hexToRgb, rgbToHex, grayOf, scaleFor, MAX_SIDE } from './model.js';
 import { cellsOf, blurRGBA, brushColor, ditherThreshold, gradientData } from './effects.js';
 import {
   rectMask, polygonMask, expandCells, combineMasks, maskBox, outlineOf,
@@ -28,7 +28,7 @@ const UNDO_BYTES = 64 * 1024 * 1024;
 const UNDO_STEPS = 80;
 
 export function createEngine({ width, height, scale }) {
-  const k = scale, W = width * k, H = height * k;
+  let k = scale, W = width * k, H = height * k;
   const make = () => Object.assign(document.createElement('canvas'), { width: W, height: H });
   const canvas = make();
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -36,6 +36,15 @@ export function createEngine({ width, height, scale }) {
   const sctx = snap.getContext('2d', { willReadFrequently: true });
   const temp = make();
   const tctx = temp.getContext('2d', { willReadFrequently: true });
+
+  function applyDimensions(nw, nh, nk) {
+    width = nw; height = nh; k = nk; W = nw * nk; H = nh * nk;
+    canvas.width = W; canvas.height = H;
+    snap.width = W; snap.height = H;
+    temp.width = W; temp.height = H;
+    if (sel) setSelection(null);
+    api.onResize?.({ width, height, scale: k, W, H });
+  }
 
   let undos = [], redos = [], bytes = 0;
   let stroke = null;
@@ -53,7 +62,7 @@ export function createEngine({ width, height, scale }) {
   };
   const union = (a, b) => (!a ? b : !b ? a : { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) });
   const around = (x, y, r) => ({ x0: x - r, y0: y - r, x1: x + r, y1: y + r });
-  const FULL = { x0: 0, y0: 0, x1: W, y1: H };
+  const fullRect = () => ({ x0: 0, y0: 0, x1: W, y1: H });
 
   /** Put a part of the picture back the way it was before this stroke. */
   function restore(r) {
@@ -616,14 +625,17 @@ export function createEngine({ width, height, scale }) {
 
   /* ---------- Undo ---------- */
 
+  const entryBytes = e => (e.type === 'resize'
+    ? e.before.img.data.length + e.after.img.data.length
+    : e.before.data.length * 2);
   function remember(entry) {
     undos.push(entry);
-    bytes += entry.before.data.length * 2;
-    for (const r of redos) bytes -= r.before.data.length * 2;
+    bytes += entryBytes(entry);
+    for (const r of redos) bytes -= entryBytes(r);
     redos = [];
     while (undos.length > 1 && (bytes > UNDO_BYTES || undos.length > UNDO_STEPS)) {
       const old = undos.shift();
-      bytes -= old.before.data.length * 2;
+      bytes -= entryBytes(old);
     }
   }
   /** Save the changed part of the picture for Undo (call after the change). */
@@ -704,9 +716,15 @@ export function createEngine({ width, height, scale }) {
   /* ---------- The engine ---------- */
 
   const api = {
-    canvas, width, height, scale: k, W, H,
+    canvas,
+    get width() { return width; },
+    get height() { return height; },
+    get scale() { return k; },
+    get W() { return W; },
+    get H() { return H; },
     onChange: null,
     onSelection: null,
+    onResize: null,
     get drawing() { return !!stroke; },
     cellOf,
 
@@ -730,7 +748,7 @@ export function createEngine({ width, height, scale }) {
       }
       if (o.tool === 'gradient') {
         const area = sel ? sel.mask : o.gradArea === 'area' ? regionMask(p, { ...o, fillAll: false, wrap: false }) : null;
-        let box = area ? maskBox(area, W, H) : FULL;
+        let box = area ? maskBox(area, W, H) : fullRect();
         if (!box) return false;
         if (o.mode === 'pixel') box = { x0: Math.floor(box.x0 / k) * k, y0: Math.floor(box.y0 / k) * k, x1: Math.ceil(box.x1 / k) * k, y1: Math.ceil(box.y1 / k) * k };
         stroke = { type: 'gradient', o, a: p, b: p, area, box, base: sctx.getImageData(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0), dirty: box };
@@ -1017,7 +1035,7 @@ export function createEngine({ width, height, scale }) {
     copyPiece() {
       if (float) return { piece: clonePiece(float.render), at: { x: float.x, y: float.y } };
       const mask = sel ? sel.mask : new Uint8Array(W * H).fill(1);
-      const box = sel ? sel.box : FULL;
+      const box = sel ? sel.box : fullRect();
       return { piece: cropPiece(canvas, mask, W, box), at: { x: box.x0, y: box.y0 } };
     },
 
@@ -1236,13 +1254,98 @@ export function createEngine({ width, height, scale }) {
     /** Swap colours: map { "#old": "#new" }; `similar` also moves shades close to an old colour along. */
     swapColors: (map, similar = 0) => api.applyPixels(d => swapData(d, map, similar)),
 
+    /**
+     * Resize the drawing (undoable).
+     *   mode: 'canvas' (keep art size, expand/crop around anchor [ax, ay] in 0..1)
+     *         | 'scale' (scale art to the new dimensions)
+     *   pixel: true = crisp nearest-neighbor pixel art; false = smooth scaling
+     */
+    resize({ width: nw, height: nh, mode = 'canvas', anchor = [0.5, 0.5], pixel = true }) {
+      nw = Math.max(1, Math.min(MAX_SIDE, Math.round(Number(nw) || width)));
+      nh = Math.max(1, Math.min(MAX_SIDE, Math.round(Number(nh) || height)));
+      if (nw === width && nh === height) return false;
+      if (stroke) api.cancel();
+      api.finishPending();
+      const nk = scaleFor(nw, nh);
+      const nW = nw * nk, nH = nh * nk;
+      const before = { width, height, scale: k, img: ctx.getImageData(0, 0, W, H) };
+      const next = Object.assign(document.createElement('canvas'), { width: nW, height: nH });
+      const g = next.getContext('2d');
+      if (mode === 'scale') {
+        if (pixel) {
+          const base = exportCanvas(canvas, width, height, k, 1);
+          const scaled = Object.assign(document.createElement('canvas'), { width: nw, height: nh });
+          const sg = scaled.getContext('2d');
+          sg.imageSmoothingEnabled = false;
+          sg.drawImage(base, 0, 0, nw, nh);
+          g.imageSmoothingEnabled = false;
+          g.drawImage(scaled, 0, 0, nW, nH);
+        } else {
+          g.imageSmoothingEnabled = true;
+          g.imageSmoothingQuality = 'high';
+          g.drawImage(canvas, 0, 0, nW, nH);
+        }
+      } else {
+        const [ax, ay] = anchor;
+        const ox = Math.round((nw - width) * ax);
+        const oy = Math.round((nh - height) * ay);
+        const smooth = !pixel && nk < k;
+        g.imageSmoothingEnabled = smooth;
+        if (smooth) g.imageSmoothingQuality = 'high';
+        g.drawImage(canvas, ox * nk, oy * nk, width * nk, height * nk);
+      }
+      applyDimensions(nw, nh, nk);
+      ctx.clearRect(0, 0, W, H);
+      ctx.drawImage(next, 0, 0);
+      const after = { width, height, scale: k, img: ctx.getImageData(0, 0, W, H) };
+      remember({ type: 'resize', before, after });
+      api.onChange?.();
+      return true;
+    },
+
+    /** Turn the entire canvas by 90° (q = 1 right, -1 left), swapping width and height so corners never clip. */
+    turnWhole(q = 1) {
+      if (stroke) api.cancel();
+      api.finishPending();
+      const dir = ((q % 4) + 4) % 4;
+      if (!dir) return false;
+      const swap = dir === 1 || dir === 3;
+      const nw = swap ? height : width, nh = swap ? width : height, nk = k;
+      const nW = nw * nk, nH = nh * nk;
+      const before = { width, height, scale: k, img: ctx.getImageData(0, 0, W, H) };
+      const next = Object.assign(document.createElement('canvas'), { width: nW, height: nH });
+      const g = next.getContext('2d');
+      g.imageSmoothingEnabled = false;
+      g.translate(nW / 2, nH / 2);
+      g.rotate((dir * Math.PI) / 2);
+      g.drawImage(canvas, -W / 2, -H / 2);
+      applyDimensions(nw, nh, nk);
+      ctx.clearRect(0, 0, W, H);
+      ctx.drawImage(next, 0, 0);
+      const after = { width, height, scale: k, img: ctx.getImageData(0, 0, W, H) };
+      remember({ type: 'resize', before, after });
+      api.onChange?.();
+      return true;
+    },
+
+    /** Update canvas dimensions without pushing Undo (when loading a resized remote version). */
+    setDimensions(nw, nh, nk) {
+      if (nw === width && nh === height && nk === k) return;
+      applyDimensions(nw, nh, nk);
+    },
+
     undo() {
       if (stroke) api.cancel();
       if (float) { api.cancelFloat(); return true; }
       if (poly) { api.polyBack(); return true; }
       const e = undos.pop();
       if (!e) return false;
-      ctx.putImageData(e.before, e.x, e.y);
+      if (e.type === 'resize') {
+        applyDimensions(e.before.width, e.before.height, e.before.scale);
+        ctx.putImageData(e.before.img, 0, 0);
+      } else {
+        ctx.putImageData(e.before, e.x, e.y);
+      }
       redos.push(e);
       api.onChange?.();
       return true;
@@ -1251,7 +1354,12 @@ export function createEngine({ width, height, scale }) {
       if (float || poly) return false;
       const e = redos.pop();
       if (!e) return false;
-      ctx.putImageData(e.after, e.x, e.y);
+      if (e.type === 'resize') {
+        applyDimensions(e.after.width, e.after.height, e.after.scale);
+        ctx.putImageData(e.after.img, 0, 0);
+      } else {
+        ctx.putImageData(e.after, e.x, e.y);
+      }
       undos.push(e);
       api.onChange?.();
       return true;

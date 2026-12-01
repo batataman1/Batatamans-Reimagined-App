@@ -20,7 +20,7 @@ export function createDoc(d, ws) {
   let rec = d.data;
   const isRef = rec.kind === 'reference';
   const engine = isRef ? null : createEngine({ width: rec.width, height: rec.height, scale: rec.scale });
-  const W = isRef ? rec.width : engine.W, H = isRef ? rec.height : engine.H;
+  let W = isRef ? rec.width : engine.W, H = isRef ? rec.height : engine.H;
   const pic = isRef ? h('canvas', { width: W, height: H }) : engine.canvas;
   const refCtx = isRef ? pic.getContext('2d', { willReadFrequently: true }) : null;
   const st = { mode: rec.kind === 'free' ? 'free' : 'pixel', grid: rec.kind === 'pixel', tiles: false, mirror: 'none' };
@@ -53,8 +53,29 @@ export function createDoc(d, ws) {
   }
   // Before saving: lay down a floating piece and finish a polygon, so the picture is complete.
   const flush = async () => { engine?.finishPending(); await saving; await save(); };
+  function syncStageSize() {
+    W = isRef ? rec.width : engine.W;
+    H = isRef ? rec.height : engine.H;
+    pic.style.width = `${W}px`;
+    pic.style.height = `${H}px`;
+    pic.style.setProperty('--checker', `${rec.kind === 'pixel' && rec.scale >= 8 ? rec.scale : 16}px`);
+    if (tiles) {
+      const nt = Math.max(1, Math.floor(256 / Math.max(rec.width, rec.height)));
+      tiles.width = rec.width * nt * 3;
+      tiles.height = rec.height * nt * 3;
+      Object.assign(tiles.style, { left: `${-W}px`, top: `${-H}px`, width: `${W * 3}px`, height: `${H * 3}px` });
+      tiles.style.setProperty('--checker', pic.style.getPropertyValue('--checker'));
+      if (st.tiles) drawTiles();
+    }
+  }
   if (engine) {
     engine.onSelection = () => { drawOverlay(); ws.selectionChanged?.(doc); };
+    engine.onResize = ({ width, height, scale }) => {
+      rec = { ...rec, width, height, scale };
+      syncStageSize();
+      if (loaded) fit();
+      ws.changed(doc);
+    };
     engine.onChange = () => {
       unsaved = true;
       setStatus('Saving soon…');
@@ -600,6 +621,7 @@ export function createDoc(d, ws) {
       const f = await store.getFile(fileOf({ id, data: rec }));
       if ((f?.updatedAt || null) !== fileStamp) {
         fileStamp = f?.updatedAt || null;
+        if (engine) engine.setDimensions(rec.width, rec.height, rec.scale);
         await load(f?.blob);
         engine?.resetHistory();
         tilesSoon();

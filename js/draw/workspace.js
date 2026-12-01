@@ -25,7 +25,7 @@ import { detailsDialog, exportDialog, duplicateDrawing, confirmDeleteDrawing, co
 import { pieceFromCanvas, scalePiece, flipPiece, turnPiece, tintPiece, pieceCells, cellsToPiece } from './select.js';
 import { BRUSH_EFFECTS } from './effects.js';
 import { getStamps, stampsDialog, saveStampDialog, stampThumb } from './stamps.js';
-import { textDialog, effectDialog, EFFECTS } from './tooldialogs.js';
+import { textDialog, effectDialog, resizeDialog, EFFECTS } from './tooldialogs.js';
 import { drawingToWikiDialog } from './wikipic.js';
 import { store } from '../core/store.js';
 
@@ -102,6 +102,30 @@ function loadTabs() {
 
 /** The drawings open as tabs on this device: { open: [ids], active }. */
 export const openDrawingTabs = () => loadTabs();
+
+/** Add a list of drawing ids to the open tabs (for Gallery select mode → Open in tabs). */
+export function openDrawingsInTabs(ids) {
+  const list = (Array.isArray(ids) ? ids : []).filter(x => typeof x === 'string' && x);
+  if (!list.length) return null;
+  const t = loadTabs();
+  for (const id of list) if (!t.open.includes(id)) t.open.push(id);
+  t.active = list[0];
+  try { localStorage.setItem(TABS, JSON.stringify(t)); } catch { /* ignore */ }
+  workspace?.syncOpenIds?.(list);
+  return t.active;
+}
+
+/** Remove deleted drawing ids from saved tabs and open workspace docs (for Gallery bulk delete). */
+export function dropDeletedTabs(ids) {
+  const drop = new Set(ids);
+  if (!drop.size) return;
+  const t = loadTabs();
+  t.open = t.open.filter(x => !drop.has(x));
+  if (drop.has(t.active)) t.active = t.open[0] || null;
+  if (t.split && (drop.has(t.split.a) || drop.has(t.split.b))) t.split = null;
+  try { localStorage.setItem(TABS, JSON.stringify(t)); } catch { /* ignore */ }
+  workspace?.dropIds?.(drop);
+}
 
 let workspace = null;
 /** The screen for #/ideas/draw/<id>. */
@@ -892,7 +916,9 @@ function createWorkspace() {
       parts.push(barBtn('Select all', 'select', () => { e.selectAll(); afterChange(d); }, { text: true }));
       parts.push(barBtn('Mirror the whole picture left-right', 'fliph', () => transform(d, f => f.flipFloat(true))));
       parts.push(barBtn('Mirror the whole picture top-bottom', 'flipv', () => transform(d, f => f.flipFloat(false))));
-      parts.push(barBtn('Turn the whole picture', 'turnright', () => transform(d, f => f.turnFloat(1))));
+      parts.push(barBtn('Turn the whole picture left', 'turnleft', () => turnWhole(d, -1)));
+      parts.push(barBtn('Turn the whole picture right', 'turnright', () => turnWhole(d, 1)));
+      parts.push(barBtn('Resize', 'fit', () => resizeDrawing(d), { text: !isPhone() }));
     }
     clear(selEl, parts);
   }
@@ -904,6 +930,25 @@ function createWorkspace() {
     d.engine.lift({ mode: d.st.mode });
     fn(d.engine);
     afterChange(d);
+  }
+  function turnWhole(d, q) {
+    if (!d || d.isRef) return;
+    if (d.engine.turnWhole(q)) {
+      afterChange(d);
+      drawTabs();
+      toast('Turned the whole picture. Undo brings it back.');
+    }
+  }
+  async function resizeDrawing(d = workDoc()) {
+    if (!d || d.isRef) return;
+    d.engine.finishPending();
+    const res = await resizeDialog({ engine: d.engine, kind: d.rec.kind, mode: d.st.mode });
+    if (!res) return;
+    if (d.engine.resize(res)) {
+      afterChange(d);
+      drawTabs();
+      toast(`Resized to ${res.width} × ${res.height}. Undo brings the old size back.`);
+    }
   }
   function selMenu(d, anchor) {
     const e = d.engine;
@@ -1131,6 +1176,7 @@ function createWorkspace() {
         phone && !ref ? { label: d.st.grid ? 'Hide the grid' : 'Show the grid', icon: 'grid', onPick: toggleGrid } : null,
         phone && !ref ? { label: d.st.tiles ? 'Stop showing tiles' : 'Tiles (see it repeated)', icon: 'tiles', onPick: toggleTiles } : null,
         phone && !ref ? { label: 'Mirror drawing…', hint: MIRRORS[d.st.mirror], icon: 'mirror', onPick: () => mirrorMenu(anchor) } : null,
+        ref ? null : { label: 'Resize canvas / art…', hint: `${d.rec.width} × ${d.rec.height}`, icon: 'fit', onPick: () => resizeDrawing(d) },
         ref ? null : { label: 'Effects…', hint: 'colours, blur, outline…', icon: 'sparkle', onPick: () => effectsMenu(anchor) },
         splitShown() ? { label: 'Swap sides', icon: 'swap', onPick: swapSides } : null,
         splitShown() ? { label: 'Close split screen', icon: 'close', onPick: closeSplit }
@@ -1290,6 +1336,20 @@ function createWorkspace() {
   /* ---------- Showing the workspace ---------- */
 
   return {
+    syncOpenIds(ids) {
+      for (const id of ids) if (!tabs.open.includes(id)) tabs.open.push(id);
+      saveTabs();
+    },
+    dropIds(drop) {
+      for (const id of drop) {
+        const doc = docs.get(id);
+        if (doc) { doc.destroy({ discard: true }); docs.delete(id); }
+        tabs.open = tabs.open.filter(x => x !== id);
+      }
+      if (drop.has(tabs.active)) tabs.active = tabs.open[0] || null;
+      if (tabs.split && (drop.has(tabs.split.a) || drop.has(tabs.split.b))) tabs.split = null;
+      saveTabs();
+    },
     show(el, c, id) {
       ctx = c;
       for (const x of [...tabs.open]) if (!ctx.drawings.get(x)) dropTab(x);   // deleted, here or by a Pull

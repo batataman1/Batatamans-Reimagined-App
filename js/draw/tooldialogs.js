@@ -3,7 +3,7 @@
 
 import { h, clear } from '../core/util.js';
 import { openModal, toast } from '../ui/dialogs.js';
-import { hexToRgb } from './model.js';
+import { hexToRgb, MAX_SIDE } from './model.js';
 import { FONTS, textCanvas, pixelFontCovers } from './font.js';
 import { adjustData, blurData, noiseData, pixelateData, outlineData } from './effects.js';
 
@@ -202,4 +202,185 @@ export function effectDialog(kind, { engine, mode, prefs, pixelArt }) {
     if (v === 'copy') return { copy: true, image };
     return null;
   });
+}
+
+
+/* ---------- Resize (Pixilart-style: Canvas only with 3x3 anchor, or Scale art) ---------- */
+
+const ANCHORS = [
+  [0, 0, 'Top left'],     [0.5, 0, 'Top'],    [1, 0, 'Top right'],
+  [0, 0.5, 'Left'],       [0.5, 0.5, 'Middle'], [1, 0.5, 'Right'],
+  [0, 1, 'Bottom left'],  [0.5, 1, 'Bottom'], [1, 1, 'Bottom right'],
+];
+
+/**
+ * Resize the drawing's canvas or scale its artwork (like Pixilart).
+ * Resolves with { width, height, mode: 'canvas'|'scale', anchor: [ax, ay], pixel } or null.
+ */
+export function resizeDialog({ engine, kind = 'pixel', mode: penMode = 'pixel' }) {
+  const origW = engine.width, origH = engine.height;
+  const ratio = origW / Math.max(1, origH);
+  let nw = origW, nh = origH;
+  let resizeMode = 'canvas';   // 'canvas' (art stays put) | 'scale' (art scales)
+  let anchor = [0.5, 0.5];
+  let sharp = kind === 'pixel' || penMode === 'pixel';
+  let lock = false;
+
+  const wIn = h('input', { class: 'input dg-num', type: 'number', name: 'width', min: 1, max: MAX_SIDE, value: nw, 'aria-label': 'Width in squares' });
+  const hIn = h('input', { class: 'input dg-num', type: 'number', name: 'height', min: 1, max: MAX_SIDE, value: nh, 'aria-label': 'Height in squares' });
+  const lockChk = h('input', { type: 'checkbox', name: 'lock', checked: lock });
+  const clamp = v => Math.max(1, Math.min(MAX_SIDE, Math.round(Number(v) || 1)));
+
+  const setSize = (w, hh, { fromInput = false } = {}) => {
+    nw = clamp(w); nh = clamp(hh);
+    if (!fromInput) { wIn.value = nw; hIn.value = nh; }
+    updateUI();
+  };
+  wIn.addEventListener('input', () => {
+    const v = Math.round(+wIn.value);
+    if (!(v >= 1 && v <= MAX_SIDE)) return;
+    nw = v;
+    if (lock) { nh = clamp(nw / ratio); hIn.value = nh; }
+    updateUI();
+  });
+  hIn.addEventListener('input', () => {
+    const v = Math.round(+hIn.value);
+    if (!(v >= 1 && v <= MAX_SIDE)) return;
+    nh = v;
+    if (lock) { nw = clamp(nh * ratio); wIn.value = nw; }
+    updateUI();
+  });
+  lockChk.addEventListener('change', () => { lock = lockChk.checked; });
+
+  const presets = h('div', { class: 'rs-presets' },
+    ...[16, 32, 64, 128].map(s => h('button', { type: 'button', class: 'btn btn-small btn-quiet', onclick: () => setSize(s, s) }, `${s}×${s}`)),
+    h('button', { type: 'button', class: 'btn btn-small btn-quiet', title: 'Double width and height', onclick: () => setSize(nw * 2, nh * 2) }, '×2'),
+    h('button', { type: 'button', class: 'btn btn-small btn-quiet', title: 'Half width and height', onclick: () => setSize(Math.max(1, Math.round(nw / 2)), Math.max(1, Math.round(nh / 2))) }, '÷2'),
+    h('button', { type: 'button', class: 'btn btn-small btn-quiet', title: 'Swap width and height', onclick: () => setSize(nh, nw) }, 'W↔H'));
+
+  const modeSeg = seg('Resize mode', [
+    ['canvas', 'Canvas only (keep art)'],
+    ['scale', 'Scale art'],
+  ], resizeMode, v => { resizeMode = v; updateUI(); });
+
+  const anchorGrid = h('div', { class: 'rs-anchor', role: 'radiogroup', 'aria-label': 'Anchor position' });
+  const anchorHost = field('Anchor (where your art stays)', anchorGrid,
+    h('span', { class: 'field-hint', text: 'Pick which corner or side stays pinned when the canvas grows or shrinks.' }));
+
+  const qualityHost = field('Scaling style',
+    seg('Scaling style', [['sharp', 'Sharp pixels'], ['smooth', 'Smooth']], sharp ? 'sharp' : 'smooth', v => { sharp = v === 'sharp'; drawPreview(); }),
+    h('span', { class: 'field-hint', text: 'Sharp pixels keeps pixel art crisp (nearest neighbor). Smooth is best for free drawings.' }));
+
+  const warn = h('p', { class: 'rs-warn small', hidden: true });
+  const info = h('p', { class: 'muted small rs-info' });
+  const preview = h('canvas', { class: 'fx-preview rs-preview', width: 220, height: 220 });
+  const error = h('p', { class: 'form-error', role: 'alert', hidden: true });
+
+  // Cache 1x pixel export once for fast crisp preview when scaling pixel art
+  const base1x = engine.exportCanvas(1);
+
+  function drawAnchor() {
+    clear(anchorGrid, ANCHORS.map(([ax, ay, label]) => {
+      const on = ax === anchor[0] && ay === anchor[1];
+      const dx = ax - anchor[0], dy = ay - anchor[1];
+      const sym = on ? '●'
+        : dx === 0 && dy < 0 ? '↑' : dx === 0 && dy > 0 ? '↓'
+        : dy === 0 && dx < 0 ? '←' : dy === 0 && dx > 0 ? '→'
+        : dx < 0 && dy < 0 ? '↖' : dx > 0 && dy < 0 ? '↗'
+        : dx < 0 && dy > 0 ? '↙' : '↘';
+      return h('button', {
+        type: 'button', class: `rs-cell${on ? ' active' : ''}`, 'aria-pressed': String(on),
+        'aria-label': label, title: label,
+        onclick: () => { anchor = [ax, ay]; drawAnchor(); drawPreview(); },
+      }, sym);
+    }));
+  }
+
+  function drawPreview() {
+    const maxP = 240;
+    const f = maxP / Math.max(nw, nh);
+    const pw = Math.max(16, Math.round(nw * f)), ph = Math.max(16, Math.round(nh * f));
+    preview.width = pw; preview.height = ph;
+    preview.classList.toggle('pixelated', sharp || kind === 'pixel');
+    const g = preview.getContext('2d');
+    g.clearRect(0, 0, pw, ph);
+    if (resizeMode === 'scale') {
+      if (sharp) {
+        const tmp = Object.assign(document.createElement('canvas'), { width: nw, height: nh });
+        const tg = tmp.getContext('2d');
+        tg.imageSmoothingEnabled = false;
+        tg.drawImage(base1x, 0, 0, nw, nh);
+        g.imageSmoothingEnabled = false;
+        g.drawImage(tmp, 0, 0, pw, ph);
+      } else {
+        g.imageSmoothingEnabled = true;
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(engine.canvas, 0, 0, pw, ph);
+      }
+    } else {
+      const ox = Math.round((nw - origW) * anchor[0]);
+      const oy = Math.round((nh - origH) * anchor[1]);
+      g.imageSmoothingEnabled = !(sharp || kind === 'pixel');
+      if (g.imageSmoothingEnabled) g.imageSmoothingQuality = 'high';
+      g.drawImage(engine.canvas, ox * f, oy * f, origW * f, origH * f);
+      // Faint outline showing where the original art box sits inside the new canvas
+      g.save();
+      g.strokeStyle = 'rgba(128, 128, 128, 0.55)';
+      g.setLineDash([4, 3]);
+      g.lineWidth = 1;
+      g.strokeRect(Math.round(ox * f) + 0.5, Math.round(oy * f) + 0.5, Math.round(origW * f), Math.round(origH * f));
+      g.restore();
+    }
+  }
+
+  function updateUI() {
+    anchorHost.hidden = resizeMode !== 'canvas';
+    qualityHost.hidden = resizeMode !== 'scale';
+    const shrinking = resizeMode === 'canvas' && (nw < origW || nh < origH);
+    warn.hidden = !shrinking;
+    if (shrinking) warn.textContent = 'Shrinking the canvas trims pixels outside the new area. Undo brings them back.';
+    info.textContent = `${origW} × ${origH}  →  ${nw} × ${nh} squares`;
+    error.hidden = true;
+    drawAnchor();
+    drawPreview();
+  }
+
+  updateUI();
+
+  const apply = close => {
+    const w = Math.round(+wIn.value), hh = Math.round(+hIn.value);
+    if (!(w >= 1 && w <= MAX_SIDE && hh >= 1 && hh <= MAX_SIDE)) {
+      error.textContent = `Width and height must be between 1 and ${MAX_SIDE}.`;
+      error.hidden = false;
+      return;
+    }
+    if (w === origW && hh === origH) { toast('The size is already the same.'); close(null); return; }
+    nw = w; nh = hh;
+    close('apply');
+  };
+
+  const m = openModal({
+    title: 'Resize drawing',
+    className: 'modal-wide modal-fx',
+    body: h('div', { class: 'fx-layout rs-layout' },
+      h('div', { class: 'fx-controls' },
+        field('New size (squares)',
+          h('div', { class: 'rs-dims' }, wIn, h('span', { class: 'muted', text: '×' }), hIn,
+            h('label', { class: 'ed-check small' }, lockChk, h('span', { text: 'Keep proportions' }))),
+          presets),
+        field('How to resize', modeSeg),
+        anchorHost,
+        qualityHost,
+        warn,
+        error),
+      h('div', { class: 'fx-side rs-side' }, preview, info)),
+    actions: [
+      { id: 'cancel', label: 'Cancel', kind: 'quiet' },
+      { id: 'apply', label: 'Resize', kind: 'primary', onClick: apply },
+    ],
+    onOpen: () => { wIn.focus(); wIn.select(); },
+  });
+  wIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); apply(m.close); } });
+  hIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); apply(m.close); } });
+  return m.result.then(v => (v === 'apply' ? { width: nw, height: nh, mode: resizeMode, anchor, pixel: sharp } : null));
 }

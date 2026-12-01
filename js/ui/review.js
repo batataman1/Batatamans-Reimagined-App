@@ -682,6 +682,7 @@ async function drawingDiff(a, b) {
   }
   const out = [];
   if (!same(a.name, b.name)) out.push(line('Name', a.name, b.name));
+  if (a.width !== b.width || a.height !== b.height) out.push(line('Size', `${a.width} × ${a.height}`, `${b.width} × ${b.height}`));
   if ((a.section || null) !== (b.section || null)) out.push(line('Section', sec(a.section), sec(b.section)));
   if ((a.idea || null) !== (b.idea || null)) out.push(line('Belongs to idea', idea(a.idea), idea(b.idea)));
   return out;

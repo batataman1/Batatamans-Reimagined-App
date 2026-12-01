@@ -3,7 +3,7 @@
 // changes; the app then offers "Reload" to update.
 // Requests to GitHub's API are never cached here.
 
-const VERSION = 'a7d4aceba2';
+const VERSION = 'ed0196661f';
 const CACHE = `brr-app-${VERSION}`;
 const FILES = [
   "./index.html",

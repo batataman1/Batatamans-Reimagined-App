@@ -929,23 +929,27 @@ function homeView(el, ctx, key, mode = 'list') {
   }, icon(ic, { size: 14 }), h('span', { class: 'seg-label', text: label }));
   const addRow = h('div', { class: 'tk-add' }, addInput, addDimBiome, addSec,
     h('button', { type: 'button', class: 'btn btn-primary tk-add-btn', onclick: add, 'aria-label': 'Add' }, icon('plus', { size: 18 }), h('span', { class: 'tk-add-label', text: 'Add' })));
-  let screen = null;
+  let screen = null, galleryEl = null;
   if (mode === 'map') {
     screen = mapScreen(ctx, key, addRow);   // the add box goes with the map (it stays in full screen)
     clear(content, screen ? screen.el : h('p', { class: 'muted tk-empty', text: 'Nothing here yet. Type an idea above and press Enter.' }));
   } else if (mode === 'draw') {
-    clear(content, galleryContent(ctx, key));
+    galleryEl = galleryContent(ctx, key);
+    clear(content, galleryEl);
   } else {
     drawContent();
   }
   const here = key === 'all' || key === 'none' || biomeMode || dimMode ? null : key;
   const openTabs = mode === 'draw' ? openDrawingTabs() : null;
   const stillOpen = openTabs ? openTabs.open.filter(id => ctx.drawings.get(id)) : [];
+  const hasDrawings = mode === 'draw' && ctx.drawings.inSection(key, model).length > 0;
   const newDrawingRow = mode === 'draw' ? h('div', { class: 'dg-head' },
     h('button', { type: 'button', class: 'btn btn-primary', onclick: () => newDrawingDialog(ctx, { section: here }) },
       icon('plus', { size: 16 }), 'New drawing'),
     h('button', { type: 'button', class: 'btn', onclick: () => addReferenceFromDevice(ctx, { section: here }) },
       icon('image', { size: 16 }), 'Import image'),
+    hasDrawings ? h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => galleryEl?.enterSelect?.() },
+      icon('check', { size: 16 }), 'Select') : null,
     stillOpen.length ? h('a', {
       class: 'btn dg-open-tabs', href: `#/ideas/draw/${encodeURIComponent(stillOpen.includes(openTabs.active) ? openTabs.active : stillOpen[0])}`,
     }, icon('brush', { size: 16 }), `Open drawings (${stillOpen.length})`) : null) : null;
@@ -991,5 +995,5 @@ function homeView(el, ctx, key, mode = 'list') {
       mode === 'list' ? h('div', { class: 'tk-filters' }, search) : null,
       content)));
   screen?.mounted();
-  return screen ? () => screen.cleanup() : null;
+  return screen ? () => screen.cleanup() : galleryEl ? () => galleryEl.cleanup?.() : null;
 }
