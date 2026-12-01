@@ -12,9 +12,9 @@
 // Turn; Polygon, Gradient, Effect brush, Text and Stamp tools; a second colour; the Effects menu.
 // Each half of a split screen has its own selection; copy in one half and paste in the other.
 
-import { h, clear } from '../core/util.js';
+import { h, clear, plural } from '../core/util.js';
 import { icon } from '../ui/icons.js';
-import { choiceDialog, confirmDialog, errorDialog, toast } from '../ui/dialogs.js';
+import { choiceDialog, confirmDialog, errorDialog, progressDialog, toast } from '../ui/dialogs.js';
 import { openPopup, closePopup } from '../wiki/popup.js';
 import { getIdeas } from '../ideas/model.js';
 import { swapData, grayscaleData } from './engine.js';
@@ -546,7 +546,7 @@ function createWorkspace() {
       items: [
         { label: 'New drawing…', icon: 'plus', onPick: () => newDrawingDialog(ctx, { section: recOf(tabs.active)?.section || null }) },
         { label: 'Open a drawing…', icon: 'brush', onPick: () => openList(anchor) },
-        { label: 'Import image…', icon: 'image', onPick: () => addReference({ split: false }) },
+        { label: 'Import images…', icon: 'image', onPick: () => addReference({ split: false }) },
       ],
     });
   }
@@ -560,23 +560,53 @@ function createWorkspace() {
     });
   }
 
-  /** Import a picture from the device as a fully editable drawing (new tab or split screen). */
+  /** Import one or multiple pictures from the device as fully editable drawings (tabs or split screen). */
   function addReference({ split = false } = {}) {
+    fileInput.multiple = true;
     fileInput.value = '';
     fileInput.onchange = async () => {
-      const file = fileInput.files?.[0];
-      if (!file) return;
+      const files = [...(fileInput.files || [])];
+      if (!files.length) return;
       const base = recOf(tabs.active);
+      if (files.length === 1) {
+        try {
+          const imported = await importReference(files[0], { section: base?.section || null, idea: base?.idea || null });
+          await refresh();
+          if (!tabs.open.includes(imported.id)) tabs.open.push(imported.id);
+          if (split && tabs.active) splitWith(imported.id, 1);
+          activate(imported.id);
+          toast(split
+            ? 'Image imported in split screen — edit it directly or pick colours with the eyedropper.'
+            : `Imported “${imported.data.name}” (${imported.data.width} × ${imported.data.height}) as an editable drawing.`);
+        } catch (err) { errorDialog(err, "The picture couldn't be imported"); }
+        return;
+      }
+      const prog = progressDialog('Importing images');
+      const imported = [];
+      const failed = [];
       try {
-        const imported = await importReference(file, { section: base?.section || null, idea: base?.idea || null });
+        for (let i = 0; i < files.length; i++) {
+          const file = files[i];
+          prog.set(`${i + 1} of ${files.length}: ${file.name}`);
+          try {
+            imported.push(await importReference(file, { section: base?.section || null, idea: base?.idea || null }));
+          } catch (err) {
+            failed.push(`${file.name}: ${err.message || err}`);
+          }
+        }
+      } finally {
+        prog.close();
+      }
+      if (imported.length) {
         await refresh();
-        if (!tabs.open.includes(imported.id)) tabs.open.push(imported.id);
-        if (split && tabs.active) splitWith(imported.id, 1);
-        activate(imported.id);
-        toast(split
-          ? 'Image imported in split screen — edit it directly or pick colours with the eyedropper.'
-          : `Imported “${imported.data.name}” (${imported.data.width} × ${imported.data.height}) as an editable drawing.`);
-      } catch (err) { errorDialog(err, "The picture couldn't be imported"); }
+        for (const item of imported) if (!tabs.open.includes(item.id)) tabs.open.push(item.id);
+        if (split && tabs.active) splitWith(imported[0].id, 1);
+        activate(imported[0].id);
+        toast(`Imported ${plural(imported.length, 'image')} into tabs.`, { kind: 'ok' });
+      }
+      if (failed.length) {
+        errorDialog(new Error(failed.join('\n')), imported.length ? `${plural(failed.length, 'image')} couldn't be imported` : "The images couldn't be imported");
+      }
     };
     fileInput.click();
   }
@@ -584,6 +614,7 @@ function createWorkspace() {
   /** Paste an image file from the device directly onto the current drawing as a floating piece. */
   function importIntoCurrent(d) {
     if (!d || d.isRef) return;
+    fileInput.multiple = false;
     fileInput.value = '';
     fileInput.onchange = async () => {
       const file = fileInput.files?.[0];
@@ -1182,7 +1213,7 @@ function createWorkspace() {
         splitShown() ? { label: 'Close split screen', icon: 'close', onPick: closeSplit }
           : others.length ? { label: 'Split screen with…', icon: 'split', onPick: () => splitList(anchor) } : null,
         ref ? null : { label: 'Import image onto this canvas…', icon: 'paste', onPick: () => importIntoCurrent(d) },
-        { label: 'Import image (split screen)…', icon: 'image', onPick: () => addReference({ split: true }) },
+        { label: 'Import images (split screen)…', icon: 'image', onPick: () => addReference({ split: true }) },
         ref ? null : { label: 'Export PNG…', icon: 'download', onPick: () => exportDialog({ id: d.id, data: d.rec }, d.engine) },
         ref ? null : { label: 'Use as a wiki page picture…', icon: 'book', onPick: async () => { await d.flush(); drawingToWikiDialog({ id: d.id, data: d.rec }, d.engine); } },
         ref ? null : { label: 'Use this drawing as a stamp…', icon: 'stamp', onPick: () => drawingAsStamp(d) },

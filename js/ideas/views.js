@@ -947,7 +947,7 @@ function homeView(el, ctx, key, mode = 'list') {
     h('button', { type: 'button', class: 'btn btn-primary', onclick: () => newDrawingDialog(ctx, { section: here }) },
       icon('plus', { size: 16 }), 'New drawing'),
     h('button', { type: 'button', class: 'btn', onclick: () => addReferenceFromDevice(ctx, { section: here }) },
-      icon('image', { size: 16 }), 'Import image'),
+      icon('image', { size: 16 }), 'Import images'),
     hasDrawings ? h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => galleryEl?.enterSelect?.() },
       icon('check', { size: 16 }), 'Select') : null,
     stillOpen.length ? h('a', {

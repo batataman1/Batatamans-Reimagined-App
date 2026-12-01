@@ -4,7 +4,7 @@
 import { h, clear, plural } from '../core/util.js';
 import { store } from '../core/store.js';
 import { icon } from '../ui/icons.js';
-import { openModal, confirmDialog, errorDialog, toast } from '../ui/dialogs.js';
+import { openModal, confirmDialog, errorDialog, progressDialog, toast } from '../ui/dialogs.js';
 import { openPopup } from '../wiki/popup.js';
 import { getIdeas } from '../ideas/model.js';
 import { sectionSelect } from '../ideas/actions.js';
@@ -390,18 +390,54 @@ function drawingMenu(d, anchor, ctx, { onSelectStart = null } = {}) {
   });
 }
 
-/** A picture from the device, saved as a reference (to look at and pick colours from) and opened. */
+/** Import one or multiple pictures from the device as editable drawings.
+ *  1 image: opens it right away. Multiple images: imports all of them into the gallery together. */
 export function addReferenceFromDevice(ctx, { section = null, idea = null } = {}) {
-  const input = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', hidden: true, class: 'dg-file' });
+  const input = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', multiple: true, hidden: true, class: 'dg-file' });
   document.body.append(input);
   input.addEventListener('change', async () => {
-    const file = input.files?.[0];
+    const files = [...(input.files || [])];
     input.remove();
-    if (!file) return;
+    if (!files.length) return;
+    if (files.length === 1) {
+      try {
+        const imported = await importReference(files[0], { section, idea });
+        ctx.ui.go(`draw/${imported.id}`);
+      } catch (err) { errorDialog(err, "The picture couldn't be imported"); }
+      return;
+    }
+    const prog = progressDialog('Importing images');
+    const importedIds = [];
+    const failed = [];
     try {
-      const ref = await importReference(file, { section, idea });
-      ctx.ui.go(`draw/${ref.id}`);
-    } catch (err) { errorDialog(err, "The picture couldn't be added"); }
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        prog.set(`${i + 1} of ${files.length}: ${file.name}`);
+        try {
+          const item = await importReference(file, { section, idea });
+          importedIds.push(item.id);
+        } catch (err) {
+          failed.push(`${file.name}: ${err.message || err}`);
+        }
+      }
+    } finally {
+      prog.close();
+    }
+    if (importedIds.length) {
+      toast(`Imported ${plural(importedIds.length, 'image')}.`, {
+        kind: 'ok',
+        action: {
+          label: 'Open in tabs',
+          onClick: () => {
+            const first = openDrawingsInTabs(importedIds);
+            if (first) ctx.ui.go(`draw/${first}`);
+          },
+        },
+      });
+    }
+    if (failed.length) {
+      errorDialog(new Error(failed.join('\n')), importedIds.length ? `${plural(failed.length, 'image')} couldn't be imported` : "The images couldn't be imported");
+    }
   });
   input.click();
 }
@@ -634,7 +670,7 @@ export function ideaDrawingsBox({ ideaId, section, ui }) {
         h('button', {
           type: 'button', class: 'btn btn-small btn-quiet',
           onclick: () => addReferenceFromDevice(ctx, { section: section(), idea: ideaId }),
-        }, icon('image', { size: 14 }), 'Import image')));
+        }, icon('image', { size: 14 }), 'Import images')));
   }
   const off = store.on(e => {
     if (e?.type === 'sync' || e?.collection === 'drawings' || (e?.type === 'file' && String(e.path || '').startsWith('drawings/'))) draw();
