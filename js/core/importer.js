@@ -28,6 +28,8 @@ export const COLLECTIONS = {
   'task-folders': 'Task folder',
   ideas: 'Idea',
   sections: 'Idea section',
+  biomes: 'Biome',
+  dimensions: 'Dimension',
 };
 
 export function parseImportText(text) {

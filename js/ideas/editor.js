@@ -16,7 +16,7 @@ import { saveImage, filesOfPage } from '../wiki/images.js';
 import { getTasks } from '../tasks/model.js';
 import { linkedTaskItem } from '../tasks/views.js';
 import { storableIdea } from './model.js';
-import { sectionSelect, fillUnderSelect, confirmDeleteIdea, removeIdea, makeTaskDialog, linkTaskDialog } from './actions.js';
+import { sectionSelect, biomesPicker, fillUnderSelect, confirmDeleteIdea, removeIdea, makeTaskDialog, linkTaskDialog } from './actions.js';
 import { ideaDrawingsBox } from '../draw/gallery.js';
 
 const APP_TITLE = "Batataman's Reimagined";
@@ -145,9 +145,18 @@ export function ideaEditorView(el, ctx, id) {
       changed(); drawNav();
     });
     const kids = model.branch(id).size - 1;
-    return h('div', { class: 'id-basics' },
-      field('Section', sec, kids ? `The ${plural(kids, 'idea')} under it move along.` : null),
-      field('Comes under', under, 'The bigger idea this one belongs to.'));
+    const inherited = draft.parent && !(draft.biomes?.length) ? model.biomesOf(idea) : [];
+    const biomeHint = inherited.length
+      ? `Inheriting ${inherited.map(bid => model.biome(bid)?.name).filter(Boolean).join(', ')} from its parent idea. Pick biomes here to override.`
+      : 'Pick one or more biomes, or leave all off for General.';
+    return h('div', { class: 'id-basics-wrap' },
+      h('div', { class: 'id-basics' },
+        field('Section', sec, kids ? `The ${plural(kids, 'idea')} under it move along.` : null),
+        field('Comes under', under, 'The bigger idea this one belongs to.')),
+      h('div', { class: 'field' },
+        h('span', { class: 'field-label', text: 'Biomes' }),
+        biomesPicker(model, draft.biomes || [], next => { draft.biomes = next; changed(); }),
+        h('span', { class: 'field-hint', text: biomeHint })));
   }
 
   function linksEditor() {

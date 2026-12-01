@@ -12,9 +12,9 @@
 // Turn; Polygon, Gradient, Effect brush, Text and Stamp tools; a second colour; the Effects menu.
 // Each half of a split screen has its own selection; copy in one half and paste in the other.
 
-import { h, clear } from '../core/util.js';
+import { h, clear, plural } from '../core/util.js';
 import { icon } from '../ui/icons.js';
-import { choiceDialog, confirmDialog, errorDialog, toast } from '../ui/dialogs.js';
+import { choiceDialog, confirmDialog, errorDialog, progressDialog, toast } from '../ui/dialogs.js';
 import { openPopup, closePopup } from '../wiki/popup.js';
 import { getIdeas } from '../ideas/model.js';
 import { swapData, grayscaleData } from './engine.js';
@@ -25,7 +25,7 @@ import { detailsDialog, exportDialog, duplicateDrawing, confirmDeleteDrawing, co
 import { pieceFromCanvas, scalePiece, flipPiece, turnPiece, tintPiece, pieceCells, cellsToPiece } from './select.js';
 import { BRUSH_EFFECTS } from './effects.js';
 import { getStamps, stampsDialog, saveStampDialog, stampThumb } from './stamps.js';
-import { textDialog, effectDialog, EFFECTS } from './tooldialogs.js';
+import { textDialog, effectDialog, resizeDialog, EFFECTS } from './tooldialogs.js';
 import { drawingToWikiDialog } from './wikipic.js';
 import { store } from '../core/store.js';
 
@@ -102,6 +102,30 @@ function loadTabs() {
 
 /** The drawings open as tabs on this device: { open: [ids], active }. */
 export const openDrawingTabs = () => loadTabs();
+
+/** Add a list of drawing ids to the open tabs (for Gallery select mode → Open in tabs). */
+export function openDrawingsInTabs(ids) {
+  const list = (Array.isArray(ids) ? ids : []).filter(x => typeof x === 'string' && x);
+  if (!list.length) return null;
+  const t = loadTabs();
+  for (const id of list) if (!t.open.includes(id)) t.open.push(id);
+  t.active = list[0];
+  try { localStorage.setItem(TABS, JSON.stringify(t)); } catch { /* ignore */ }
+  workspace?.syncOpenIds?.(list);
+  return t.active;
+}
+
+/** Remove deleted drawing ids from saved tabs and open workspace docs (for Gallery bulk delete). */
+export function dropDeletedTabs(ids) {
+  const drop = new Set(ids);
+  if (!drop.size) return;
+  const t = loadTabs();
+  t.open = t.open.filter(x => !drop.has(x));
+  if (drop.has(t.active)) t.active = t.open[0] || null;
+  if (t.split && (drop.has(t.split.a) || drop.has(t.split.b))) t.split = null;
+  try { localStorage.setItem(TABS, JSON.stringify(t)); } catch { /* ignore */ }
+  workspace?.dropIds?.(drop);
+}
 
 let workspace = null;
 /** The screen for #/ideas/draw/<id>. */
@@ -522,7 +546,7 @@ function createWorkspace() {
       items: [
         { label: 'New drawing…', icon: 'plus', onPick: () => newDrawingDialog(ctx, { section: recOf(tabs.active)?.section || null }) },
         { label: 'Open a drawing…', icon: 'brush', onPick: () => openList(anchor) },
-        { label: 'Add a reference picture…', icon: 'image', onPick: () => addReference({ split: false }) },
+        { label: 'Import images…', icon: 'image', onPick: () => addReference({ split: false }) },
       ],
     });
   }
@@ -536,21 +560,66 @@ function createWorkspace() {
     });
   }
 
-  /** A picture from the device: saved as a reference, shown next to the drawing (split screen). */
-  function addReference({ split = true } = {}) {
+  /** Import one or multiple pictures from the device as fully editable drawings (tabs or split screen). */
+  function addReference({ split = false } = {}) {
+    fileInput.multiple = true;
+    fileInput.value = '';
+    fileInput.onchange = async () => {
+      const files = [...(fileInput.files || [])];
+      if (!files.length) return;
+      const base = recOf(tabs.active);
+      if (files.length === 1) {
+        try {
+          const imported = await importReference(files[0], { section: base?.section || null, idea: base?.idea || null });
+          await refresh();
+          if (!tabs.open.includes(imported.id)) tabs.open.push(imported.id);
+          if (split && tabs.active) splitWith(imported.id, 1);
+          activate(imported.id);
+          toast(split
+            ? 'Image imported in split screen — edit it directly or pick colours with the eyedropper.'
+            : `Imported “${imported.data.name}” (${imported.data.width} × ${imported.data.height}) as an editable drawing.`);
+        } catch (err) { errorDialog(err, "The picture couldn't be imported"); }
+        return;
+      }
+      const prog = progressDialog('Importing images');
+      const imported = [];
+      const failed = [];
+      try {
+        for (let i = 0; i < files.length; i++) {
+          const file = files[i];
+          prog.set(`${i + 1} of ${files.length}: ${file.name}`);
+          try {
+            imported.push(await importReference(file, { section: base?.section || null, idea: base?.idea || null }));
+          } catch (err) {
+            failed.push(`${file.name}: ${err.message || err}`);
+          }
+        }
+      } finally {
+        prog.close();
+      }
+      if (imported.length) {
+        await refresh();
+        for (const item of imported) if (!tabs.open.includes(item.id)) tabs.open.push(item.id);
+        if (split && tabs.active) splitWith(imported[0].id, 1);
+        activate(imported[0].id);
+        toast(`Imported ${plural(imported.length, 'image')} into tabs.`, { kind: 'ok' });
+      }
+      if (failed.length) {
+        errorDialog(new Error(failed.join('\n')), imported.length ? `${plural(failed.length, 'image')} couldn't be imported` : "The images couldn't be imported");
+      }
+    };
+    fileInput.click();
+  }
+
+  /** Paste an image file from the device directly onto the current drawing as a floating piece. */
+  function importIntoCurrent(d) {
+    if (!d || d.isRef) return;
+    fileInput.multiple = false;
     fileInput.value = '';
     fileInput.onchange = async () => {
       const file = fileInput.files?.[0];
       if (!file) return;
-      const base = recOf(tabs.active);
-      try {
-        const ref = await importReference(file, { section: base?.section || null, idea: base?.idea || null });
-        await refresh();
-        if (!tabs.open.includes(ref.id)) tabs.open.push(ref.id);
-        if (split && tabs.active && !docs.get(tabs.active)?.isRef) splitWith(ref.id, 1);
-        else activate(ref.id);
-        toast('Picture added. Tap it to pick a colour.');
-      } catch (err) { errorDialog(err, "The picture couldn't be added"); }
+      await pastePicture(d, file);
     };
     fileInput.click();
   }
@@ -878,7 +947,9 @@ function createWorkspace() {
       parts.push(barBtn('Select all', 'select', () => { e.selectAll(); afterChange(d); }, { text: true }));
       parts.push(barBtn('Mirror the whole picture left-right', 'fliph', () => transform(d, f => f.flipFloat(true))));
       parts.push(barBtn('Mirror the whole picture top-bottom', 'flipv', () => transform(d, f => f.flipFloat(false))));
-      parts.push(barBtn('Turn the whole picture', 'turnright', () => transform(d, f => f.turnFloat(1))));
+      parts.push(barBtn('Turn the whole picture left', 'turnleft', () => turnWhole(d, -1)));
+      parts.push(barBtn('Turn the whole picture right', 'turnright', () => turnWhole(d, 1)));
+      parts.push(barBtn('Resize', 'fit', () => resizeDrawing(d), { text: !isPhone() }));
     }
     clear(selEl, parts);
   }
@@ -890,6 +961,25 @@ function createWorkspace() {
     d.engine.lift({ mode: d.st.mode });
     fn(d.engine);
     afterChange(d);
+  }
+  function turnWhole(d, q) {
+    if (!d || d.isRef) return;
+    if (d.engine.turnWhole(q)) {
+      afterChange(d);
+      drawTabs();
+      toast('Turned the whole picture. Undo brings it back.');
+    }
+  }
+  async function resizeDrawing(d = workDoc()) {
+    if (!d || d.isRef) return;
+    d.engine.finishPending();
+    const res = await resizeDialog({ engine: d.engine, kind: d.rec.kind, mode: d.st.mode });
+    if (!res) return;
+    if (d.engine.resize(res)) {
+      afterChange(d);
+      drawTabs();
+      toast(`Resized to ${res.width} × ${res.height}. Undo brings the old size back.`);
+    }
   }
   function selMenu(d, anchor) {
     const e = d.engine;
@@ -939,8 +1029,11 @@ function createWorkspace() {
     const fits = c.width <= e.width && c.height <= e.height;
     const f = fits ? k : Math.min(e.W / c.width, e.H / c.height, k);
     const piece = scalePiece(pieceFromCanvas(c), f, !fits);
+    const exact = c.width === e.width && c.height === e.height;
     const mid = d.viewCenter();
-    d.engine.pasteFloat(piece, { x: Math.round((mid.x - piece.w / 2) / k) * k, y: Math.round((mid.y - piece.h / 2) / k) * k, pixel: d.st.mode === 'pixel' });
+    const x = exact ? 0 : Math.round((mid.x - piece.w / 2) / k) * k;
+    const y = exact ? 0 : Math.round((mid.y - piece.h / 2) / k) * k;
+    d.engine.pasteFloat(piece, { x, y, pixel: d.st.mode === 'pixel' });
     afterChange(d);
     toast(fits ? 'Pasted, one pixel per square. Drag it into place, then tap Done.' : 'Pasted (made smaller to fit). Drag it into place, then tap Done.');
   }
@@ -1114,11 +1207,13 @@ function createWorkspace() {
         phone && !ref ? { label: d.st.grid ? 'Hide the grid' : 'Show the grid', icon: 'grid', onPick: toggleGrid } : null,
         phone && !ref ? { label: d.st.tiles ? 'Stop showing tiles' : 'Tiles (see it repeated)', icon: 'tiles', onPick: toggleTiles } : null,
         phone && !ref ? { label: 'Mirror drawing…', hint: MIRRORS[d.st.mirror], icon: 'mirror', onPick: () => mirrorMenu(anchor) } : null,
+        ref ? null : { label: 'Resize canvas / art…', hint: `${d.rec.width} × ${d.rec.height}`, icon: 'fit', onPick: () => resizeDrawing(d) },
         ref ? null : { label: 'Effects…', hint: 'colours, blur, outline…', icon: 'sparkle', onPick: () => effectsMenu(anchor) },
         splitShown() ? { label: 'Swap sides', icon: 'swap', onPick: swapSides } : null,
         splitShown() ? { label: 'Close split screen', icon: 'close', onPick: closeSplit }
           : others.length ? { label: 'Split screen with…', icon: 'split', onPick: () => splitList(anchor) } : null,
-        { label: 'Add a reference picture…', icon: 'image', onPick: () => addReference() },
+        ref ? null : { label: 'Import image onto this canvas…', icon: 'paste', onPick: () => importIntoCurrent(d) },
+        { label: 'Import images (split screen)…', icon: 'image', onPick: () => addReference({ split: true }) },
         ref ? null : { label: 'Export PNG…', icon: 'download', onPick: () => exportDialog({ id: d.id, data: d.rec }, d.engine) },
         ref ? null : { label: 'Use as a wiki page picture…', icon: 'book', onPick: async () => { await d.flush(); drawingToWikiDialog({ id: d.id, data: d.rec }, d.engine); } },
         ref ? null : { label: 'Use this drawing as a stamp…', icon: 'stamp', onPick: () => drawingAsStamp(d) },
@@ -1272,6 +1367,20 @@ function createWorkspace() {
   /* ---------- Showing the workspace ---------- */
 
   return {
+    syncOpenIds(ids) {
+      for (const id of ids) if (!tabs.open.includes(id)) tabs.open.push(id);
+      saveTabs();
+    },
+    dropIds(drop) {
+      for (const id of drop) {
+        const doc = docs.get(id);
+        if (doc) { doc.destroy({ discard: true }); docs.delete(id); }
+        tabs.open = tabs.open.filter(x => x !== id);
+      }
+      if (drop.has(tabs.active)) tabs.active = tabs.open[0] || null;
+      if (tabs.split && (drop.has(tabs.split.a) || drop.has(tabs.split.b))) tabs.split = null;
+      saveTabs();
+    },
     show(el, c, id) {
       ctx = c;
       for (const x of [...tabs.open]) if (!ctx.drawings.get(x)) dropTab(x);   // deleted, here or by a Pull

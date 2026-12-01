@@ -1113,7 +1113,12 @@ dialog.modal-icons { width: min(560px, calc(100vw - 24px)); }
 
 /* Layout: folders on the left, tasks on the right */
 .tk-layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 28px; align-items: start; }
-.tk-side { position: sticky; top: calc(var(--header-h) + 16px); }
+.tk-side {
+  position: sticky; top: calc(var(--header-h) + 16px);
+  max-height: calc(100dvh - var(--header-h) - 24px);
+  overflow-y: auto; overscroll-behavior: contain;
+  padding-right: 6px; scrollbar-gutter: stable;
+}
 .tk-side-toggle { display: none; }
 .tk-side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .tk-side-head h2 { font-size: var(--fs-lead); }
@@ -1354,7 +1359,7 @@ dialog.modal-icons { width: min(560px, calc(100vw - 24px)); }
 
   /* Tasks on the phone: folders open from a button, the board slides sideways */
   .tk-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .tk-side { position: static; }
+  .tk-side { position: static; max-height: none; overflow-y: visible; padding-right: 0; }
   .tk-side-toggle { display: flex; width: 100%; justify-content: flex-start; height: 44px; }
   .tk-side-current { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; }
   .tk-side-toggle[aria-expanded="true"] .tk-caret { transform: rotate(180deg); }
@@ -1568,8 +1573,61 @@ h3.id-shead { font-size: var(--fs-body); }
 .mm-b.size-l { font-size: 19px; padding: 10px 8px 10px 18px; } .mm-b.size-l .mm-text { max-width: 220px; }
 .mm-b.size-xl { font-size: 25px; padding: 14px 10px 14px 22px; } .mm-b.size-xl .mm-text { max-width: 280px; }
 .mm-section, .mm-none { border-radius: 14px; border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--panel)); font-weight: 800; }
+.mm-biome {
+  border-radius: 15px; border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 36%, var(--panel));
+  font-weight: 800;
+}
 .mm-none { border-style: dashed; }
 .mm-root { padding: 14px 22px; border-radius: 16px; border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 800; cursor: default; }
+
+/* Biomes in Ideas sidebar, editor, and quick-capture */
+.id-biomes-head { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.id-biomes-btns { display: flex; gap: 4px; }
+.id-biomes-btns .btn-small { padding: 0 8px; }
+.id-dim-list { gap: 4px; }
+.id-dim-line { align-items: center; }
+.id-dim-line .tk-flink { font-weight: 700; }
+.id-dim-fold {
+  flex: none; width: 20px; height: 28px; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; color: var(--muted); font: 700 13px/1 var(--font); cursor: pointer;
+}
+.id-dim-fold:hover { background: var(--hover); color: var(--text); }
+.id-dim-fold.empty { pointer-events: none; }
+.id-dim-biomes { padding-left: 4px; }
+.id-dim-other { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.id-dim-other-label { display: block; margin: 0 0 4px 26px; font-size: var(--fs-small); font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.id-basics-wrap { display: grid; gap: 12px; }
+.id-biome-pick-wrap { display: grid; gap: 10px; }
+.id-biome-group { display: grid; gap: 5px; }
+.id-biome-group-label { font-size: var(--fs-small); font-weight: 700; color: var(--muted); }
+.id-biome-pick { display: flex; flex-wrap: wrap; gap: 6px; }
+.id-add-pic-btn { margin-left: 4px; }
+.id-biome-pic-card {
+  display: inline-grid; gap: 10px; margin: 0 0 16px; padding: 10px; max-width: 100%;
+  border: 1px solid var(--line); border-radius: var(--r-card); background: var(--panel);
+}
+.id-biome-pic-open {
+  display: block; width: fit-content; max-width: 100%; padding: 0; border: 0; border-radius: var(--r-small);
+  background: transparent; overflow: hidden; cursor: zoom-in;
+}
+.id-biome-pic { display: block; width: auto; max-width: 100%; height: auto; background: transparent; }
+.id-biome-pic img {
+  display: block; width: auto; max-width: 100%; height: auto; max-height: 65vh;
+  object-fit: contain; border-radius: var(--r-small); image-rendering: auto;
+}
+.id-biome-pic img.pixel { image-rendering: pixelated; }
+.id-biome-pic-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.id-biome-lightbox { display: grid; place-items: center; }
+.id-biome-lightbox-pic img { display: block; max-width: 100%; max-height: 75vh; width: auto; height: auto; border-radius: var(--r-small); }
+.mm-group-seg .seg-btn { min-height: 34px; font-size: var(--fs-small); }
+.id-bchip {
+  padding: 5px 11px; border: 1px solid var(--line-strong); border-radius: 999px;
+  background: var(--sunken); color: var(--text); font: 600 var(--fs-small) var(--font); cursor: pointer;
+}
+.id-bchip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.id-tag-biome { background: color-mix(in srgb, var(--accent) 18%, var(--panel)); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--text); }
+.id-add-sec { flex: 0 1 150px; min-width: 110px; }
 .mm-center { box-shadow: 0 0 0 4px var(--accent-soft), 0 2px 10px rgb(0 0 0 / 0.25); }
 .mm-b.is-sel { outline: 3px solid var(--accent); outline-offset: 3px; }
 .mm-b.is-src { outline: 3px dashed var(--accent); outline-offset: 3px; }
@@ -1989,4 +2047,61 @@ body.dr-open .topbar, body.dr-open .tabs { display: none; }
   .fx-side { order: -1; }
   .fx-preview { max-height: 34vh; width: auto; }
   .dr-select { min-width: 120px; }
+}
+
+
+/* ---------- Drawings gallery: Select mode ---------- */
+
+.dg-selbar-host:empty { display: none; }
+.dg-selbar {
+  position: sticky; top: calc(var(--header-h) + 8px); z-index: 10;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+  margin-bottom: 12px; padding: 10px 12px;
+  border: 1px solid var(--accent); border-radius: var(--r-small);
+  background: color-mix(in srgb, var(--accent) 16%, var(--panel));
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.22);
+}
+.dg-selbar-text { font-weight: 700; }
+.dg-selbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dg-card { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.dg-card .dg-name { -webkit-touch-callout: none; }
+.dg-check {
+  display: none; position: absolute; top: 8px; left: 8px; z-index: 2;
+  width: 26px; height: 26px; border-radius: 50%;
+  border: 2px solid var(--line-strong);
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  color: transparent; place-items: center; pointer-events: none;
+}
+.dg-selecting .dg-check { display: grid; }
+.dg-selecting .dg-more { display: none; }
+.dg-selecting .dg-card { cursor: pointer; }
+.dg-card.is-sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.dg-card.is-sel .dg-check { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+
+/* ---------- Resize drawing dialog (Pixilart-style) ---------- */
+
+.rs-dims { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rs-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.rs-presets .btn-small { padding: 0 10px; }
+.rs-anchor {
+  display: grid; grid-template-columns: repeat(3, 40px); gap: 5px;
+  width: fit-content; padding: 6px;
+  border: 1px solid var(--line); border-radius: var(--r-small); background: var(--sunken);
+}
+.rs-cell {
+  display: grid; place-items: center; width: 40px; height: 40px; padding: 0;
+  border: 1px solid var(--line-strong); border-radius: 6px;
+  background: var(--panel); color: var(--muted); font: 700 16px/1 var(--font); cursor: pointer;
+}
+.rs-cell.active { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.rs-warn { margin: 0; color: var(--warn); font-weight: 600; }
+.rs-side { display: grid; justify-items: center; align-content: start; gap: 8px; }
+.rs-preview { max-width: 240px; max-height: 240px; width: auto; height: auto; }
+.rs-info { margin: 0; font-variant-numeric: tabular-nums; text-align: center; }
+
+@media (hover: hover) {
+  .rs-cell:not(.active):hover { border-color: var(--accent); color: var(--text); }
+}
+@media (max-width: 759px) {
+  .dg-selbar { top: calc(var(--header-h) + 4px); padding: 8px 10px; }
 }

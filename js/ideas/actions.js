@@ -19,9 +19,60 @@ export function sectionSelect(model, value, { none = 'Not sorted', exclude = new
   const sel = h('select', { class: 'input', name, 'aria-label': label },
     h('option', { value: '', text: none }),
     model.tree().filter(({ section }) => !exclude.has(section.id)).map(({ section, depth }) =>
-      h('option', { value: section.id, text: `${' '.repeat(depth)}${section.name}` })));
+      h('option', { value: section.id, text: `${'\u2003'.repeat(depth)}${section.name}` })));
   sel.value = value && model.section(value) && !exclude.has(value) ? value : '';
   return sel;
+}
+
+/** A dropdown of dimensions (Overworld, Nether, End, plus custom). value '' = no dimension. */
+export function dimensionSelect(model, value, { none = 'No dimension', name = 'dimension', label = 'Dimension' } = {}) {
+  const sel = h('select', { class: 'input', name, 'aria-label': label },
+    h('option', { value: '', text: none }),
+    model.dimensionList().map(d => h('option', { value: d.id, text: d.name })));
+  sel.value = value && model.dimension(value) ? value : '';
+  return sel;
+}
+
+/** Multi-select chip picker for biomes on an idea, grouped by dimension. */
+export function biomesPicker(model, selected, onChange) {
+  const host = h('div', { class: 'id-biome-pick-wrap' });
+  let cur = new Set(Array.isArray(selected) ? selected : []);
+  const all = model.biomeList();
+  const chip = b => {
+    const on = cur.has(b.id);
+    return h('button', {
+      type: 'button',
+      class: `id-bchip${on ? ' active' : ''}`,
+      'aria-pressed': String(on),
+      onclick: () => {
+        if (cur.has(b.id)) cur.delete(b.id); else cur.add(b.id);
+        draw();
+        onChange([...cur]);
+      },
+    }, b.name);
+  };
+  function draw() {
+    if (!all.length) {
+      clear(host, h('p', { class: 'muted small', text: 'No biomes yet. Add biomes in the Ideas sidebar or via Import.' }));
+      return;
+    }
+    const groups = [];
+    for (const dim of model.dimensionList()) {
+      const bs = model.biomesInDimension(dim.id);
+      if (bs.length) groups.push({ label: dim.name, items: bs });
+    }
+    const loose = model.biomesInDimension(null);
+    if (loose.length) groups.push({ label: groups.length ? 'Other' : '', items: loose });
+    if (groups.length <= 1 && !groups[0]?.label) {
+      clear(host, h('div', { class: 'id-biome-pick' }, all.map(chip)));
+      return;
+    }
+    clear(host, groups.map(g => h('div', { class: 'id-biome-group' },
+      g.label ? h('span', { class: 'id-biome-group-label', text: g.label }) : null,
+      h('div', { class: 'id-biome-pick' }, g.items.map(chip)))));
+  }
+  draw();
+  return host;
 }
 
 /**
@@ -46,7 +97,7 @@ export function fillUnderSelect(sel, model, sectionKey, ideaId, value) {
   const s = sectionKey ? model.section(sectionKey)?.name : 'Not sorted';
   clear(sel,
     h('option', { value: '', text: `Straight under ${s || 'the section'}` }),
-    underOptions(model, sectionKey, ideaId).map(o => h('option', { value: o.id, text: `${'  '.repeat(o.depth)}${o.title}` })));
+    underOptions(model, sectionKey, ideaId).map(o => h('option', { value: o.id, text: `${'\u2003'.repeat(o.depth)}${o.title}` })));
   sel.value = value && [...sel.options].some(o => o.value === value) ? value : '';
 }
 
@@ -236,9 +287,15 @@ export async function linkTaskDialog(idea) {
 export async function moveIdeaTo(model, idea, to) {
   if (to.id && model.branch(idea.id).has(to.id)) return false;
   let change;
-  if (to.kind === 'section') {
+  if (to.kind === 'biome') {
+    change = { parent: null, biomes: Array.isArray(to.biomes) ? to.biomes : [] };
+  } else if (to.kind === 'section') {
     const last = model.topIdeas(to.key).filter(i => i.id !== idea.id).map(orderKey);
-    change = { parent: null, section: to.key || null, order: last.length ? Math.max(...last, Date.now()) + 1000 : Date.now() };
+    change = {
+      parent: null, section: to.key || null,
+      order: last.length ? Math.max(...last, Date.now()) + 1000 : Date.now(),
+      ...(Array.isArray(to.biomes) ? { biomes: to.biomes } : {}),
+    };
   } else {
     const target = model.get(to.id);
     if (!target) return false;

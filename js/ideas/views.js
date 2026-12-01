@@ -18,16 +18,17 @@ import { icon } from '../ui/icons.js';
 import { openModal, confirmDialog, errorDialog, toast, deleteWithContentsDialog } from '../ui/dialogs.js';
 import { sortable } from '../ui/drag.js';
 import { openPopup } from '../wiki/popup.js';
-import { topNav } from '../wiki/parts.js';
+import { topNav, fileImage } from '../wiki/parts.js';
 import { nameFor } from '../wiki/text.js';
 import { orderBetween } from '../wiki/custom.js';
 import { nameDialog } from '../tasks/views.js';
-import { createIdea, newSectionId, searchIdeas, storableIdea } from './model.js';
+import { createIdea, newSectionId, newBiomeId, newDimensionId, searchIdeas, storableIdea } from './model.js';
 import { ideaEditorView } from './editor.js';
 import { mapScreen } from './map.js';
-import { sectionSelect, addUnderDialog, moveIdeaDialog, confirmDeleteIdea, removeIdea, makeTaskDialog, moveIdeaTo } from './actions.js';
-import { filesOfPage, isFileOfPage } from '../wiki/images.js';
+import { sectionSelect, dimensionSelect, addUnderDialog, moveIdeaDialog, confirmDeleteIdea, removeIdea, makeTaskDialog, moveIdeaTo } from './actions.js';
+import { filesOfPage, isFileOfPage, saveImage } from '../wiki/images.js';
 import { galleryContent, newDrawingDialog, addReferenceFromDevice } from '../draw/gallery.js';
+import { chooseDrawingBlob } from '../draw/wikipic.js';
 import { drawingWorkspaceView, openDrawingTabs } from '../draw/workspace.js';
 
 const APP_TITLE = "Batataman's Reimagined";
@@ -36,6 +37,8 @@ export function parseIdeasPath(path) {
   const [kind, a] = String(path || '').split('/').map(x => decodeURIComponent(x));
   if (kind === 'i' && a) return { view: 'idea', id: a };
   if (kind === 's' && a) return { view: 'list', section: a };
+  if (kind === 'b' && a) return { view: 'list', section: `b:${a}` };
+  if (kind === 'dim' && a) return { view: 'list', section: `dim:${a}` };
   if (kind === 'm' && a) return { view: 'map', section: a };
   if (kind === 'd' && a) return { view: 'draw', section: a };
   if (kind === 'draw' && a) return { view: 'drawing', id: a };
@@ -52,16 +55,29 @@ export function renderIdeasView(el, path, ctx) {
 
 /* ---------- Small pieces ---------- */
 
+const isBiomeKey = key => String(key || '').startsWith('b:');
+const isDimKey = key => String(key || '').startsWith('dim:');
 const sectionHref = (key, view = 'list') => (view === 'map' ? `#/ideas/m/${encodeURIComponent(key)}`
   : view === 'draw' ? `#/ideas/d/${encodeURIComponent(key)}`
-  : key === 'all' ? '#/ideas' : `#/ideas/s/${encodeURIComponent(key)}`);
-/** The address (after #/ideas/) of a section in a view: list, map or drawings. */
-const sectionPath = (key, view = 'list') => (view === 'map' ? `m/${key}` : view === 'draw' ? `d/${key}` : key === 'all' ? '' : `s/${key}`);
+  : key === 'all' ? '#/ideas'
+  : isBiomeKey(key) ? `#/ideas/b/${encodeURIComponent(key.slice(2))}`
+  : isDimKey(key) ? `#/ideas/dim/${encodeURIComponent(key.slice(4))}`
+  : `#/ideas/s/${encodeURIComponent(key)}`);
+/** The address (after #/ideas/) of a section, biome or dimension in a view: list, map or drawings. */
+const sectionPath = (key, view = 'list') => (view === 'map' ? `m/${key}`
+  : view === 'draw' ? `d/${key}`
+  : key === 'all' ? ''
+  : isBiomeKey(key) ? `b/${key.slice(2)}`
+  : isDimKey(key) ? `dim/${key.slice(4)}`
+  : `s/${key}`);
 const ideaHref = id => `#/ideas/i/${encodeURIComponent(id)}`;
 
 function sectionTitle(model, key) {
   if (key === 'all') return 'All ideas';
   if (key === 'none') return 'Not sorted';
+  if (key === 'b:none') return 'General (no biome)';
+  if (isBiomeKey(key)) return model.biome(key.slice(2))?.name || 'Biome';
+  if (isDimKey(key)) return model.dimension(key.slice(4))?.name || 'Dimension';
   return model.section(key)?.name || 'Section';
 }
 
@@ -127,6 +143,10 @@ function ideaItem(idea, ctx, { where = '', flat = false } = {}) {
         h('span', { class: 'id-row-head' },
           h('a', { class: 'id-title tk-open', href: ideaHref(idea.id), text: idea.data.title || '(no title)' }),
           hidden ? h('span', { class: 'tag id-tag-hidden', title: `${plural(hidden, 'idea')} folded away`, text: `+${hidden}` }) : null,
+          !ctx.hideBiomeTags ? model.biomesOf(idea).map(bid => {
+            const b = model.biome(bid);
+            return b ? h('span', { class: 'tag id-tag-biome', text: b.name }) : null;
+          }) : null,
           taskTag(idea, tasks),
           idea.dirty ? h('span', { class: 'tag tag-dirty', text: 'Not pushed' }) : null),
         where || links ? h('span', { class: 'tk-row-sub' },
@@ -164,6 +184,35 @@ function sectionBlock(s, ctx, depth = 0) {
       outline(own, ctx),
       !own.length && !subs.length ? h('p', { class: 'muted small id-sempty', text: 'No ideas here yet.' }) : null,
       subs.length ? h('div', { class: 'id-subs' }, subs.map(x => sectionBlock(x, ctx, depth + 1))) : null,
+    ]);
+}
+
+/** A section heading filtered to one biome (always shown, even when empty). */
+function biomeSectionBlock(s, biomeKey, ctx, depth = 0) {
+  const { model, ui } = ctx;
+  const fid = `bs:${biomeKey}:${s.id}`;
+  const folded = ui.isFolded(fid);
+  const own = model.topIdeasInBiome(biomeKey, s.id);
+  const subs = model.childrenOf(s.id);
+  const countInBranch = sec => {
+    let c = model.topIdeasInBiome(biomeKey, sec.id).reduce((sum, i) => sum + model.branch(i.id).size, 0);
+    for (const sub of model.childrenOf(sec.id)) c += countInBranch(sub);
+    return c;
+  };
+  const n = countInBranch(s);
+  const head = h(depth ? 'h3' : 'h2', { class: 'id-shead' },
+    n || subs.length ? h('button', {
+      type: 'button', class: 'id-fold', 'aria-expanded': String(!folded),
+      'aria-label': `${folded ? 'Show' : 'Hide'} ${s.name}`, onclick: () => ui.toggleFold(fid),
+    }, folded ? '▸' : '▾') : h('span', { class: 'id-fold id-fold-none', 'aria-hidden': 'true' }),
+    h('a', { href: sectionHref(s.id), text: s.name }),
+    h('span', { class: 'id-scount', text: n ? plural(n, 'idea') : 'empty' }));
+  return h('section', { class: 'id-sblock', dataset: { section: s.id, biome: biomeKey } },
+    head,
+    folded ? null : [
+      outline(own, ctx),
+      !own.length && !subs.length ? h('p', { class: 'muted small id-sempty', text: 'No ideas here yet.' }) : null,
+      subs.length ? h('div', { class: 'id-subs' }, subs.map(x => biomeSectionBlock(x, biomeKey, ctx, depth + 1))) : null,
     ]);
 }
 
@@ -206,6 +255,45 @@ function sectionPanel(ctx, key) {
     return box;
   };
 
+  const biomeGroupList = (dimId, depth = 1) => {
+    const items = model.biomesInDimension(dimId);
+    const box = h('div', { class: 'tk-flist' }, items.map((b, i, sibs) => {
+      const handle = h('button', {
+        type: 'button', class: 'sort-handle tk-fhandle', 'aria-label': `Move ${b.name}`, title: 'Drag to change the order. Tap for more',
+        onclick: () => biomeMenu(b, handle, ctx, i, sibs),
+      }, '⋮⋮');
+      return h('div', { class: 'tk-frow sort-row', dataset: { biome: b.id } },
+        h('div', { class: 'tk-fline' }, handle, link(`b:${b.id}`, b.name, depth)));
+    }));
+    sortable(box, { onMove: (from, to) => moveBiome(model, dimId, from, to) });
+    return box;
+  };
+
+  const dimensionsTree = () => {
+    const dims = model.dimensionList();
+    const box = h('div', { class: 'tk-flist id-dim-list' }, dims.map((dim, i, sibs) => {
+      const fid = `dimside:${dim.id}`;
+      const folded = ui.isFolded(fid);
+      const bs = model.biomesInDimension(dim.id);
+      const handle = h('button', {
+        type: 'button', class: 'sort-handle tk-fhandle', 'aria-label': `More for ${dim.name}`, title: 'Drag to reorder dimension. Tap for more',
+        onclick: () => dimensionMenu(dim, handle, ctx, i, sibs),
+      }, '⋮⋮');
+      const foldBtn = bs.length ? h('button', {
+        type: 'button', class: 'id-dim-fold', 'aria-expanded': String(!folded),
+        'aria-label': `${folded ? 'Show' : 'Hide'} ${dim.name} biomes`,
+        onclick: () => ui.toggleFold(fid),
+      }, folded ? '▸' : '▾') : h('span', { class: 'id-dim-fold empty', 'aria-hidden': 'true' });
+      return h('div', { class: 'tk-frow sort-row id-dim-row', dataset: { dimension: dim.id } },
+        h('div', { class: 'tk-fline id-dim-line' }, handle, foldBtn, link(`dim:${dim.id}`, dim.name, 0)),
+        !folded && bs.length ? h('div', { class: 'id-dim-biomes' }, biomeGroupList(dim.id, 1)) : null);
+    }));
+    sortable(box, { onMove: (from, to) => moveDimension(model, from, to) });
+    return box;
+  };
+
+  const looseBiomes = model.biomesInDimension(null);
+
   clear(panel,
     h('div', { class: 'tk-side-head' },
       h('h2', { text: 'Sections' }),
@@ -214,12 +302,259 @@ function sectionPanel(ctx, key) {
       link('all', 'All ideas'),
       link('none', 'Not sorted'),
       model.sections.size ? list(null) : h('p', { class: 'muted small tk-fempty', text: 'No sections yet. Sections group ideas, like one for mobs and one for blocks.' })),
-    model.sections.size ? h('p', { class: 'muted small tk-fhint', text: 'Drag ⋮⋮ to change the order; tap it to rename, move or delete.' }) : null);
+    h('div', { class: 'tk-side-head id-biomes-head' },
+      h('h2', { text: 'Biomes' }),
+      h('div', { class: 'id-biomes-btns' },
+        h('button', { type: 'button', class: 'btn btn-small btn-quiet', title: 'Add a new dimension', onclick: () => newDimensionDialog(ctx) }, icon('plus', { size: 13 }), 'Dim'),
+        h('button', { type: 'button', class: 'btn btn-small', onclick: () => newBiomeDialog(ctx, isDimKey(key) ? key.slice(4) : null) }, icon('plus', { size: 13 }), 'Biome'))),
+    h('nav', { class: 'tk-fnav', 'aria-label': 'Biomes' },
+      link('b:none', 'General (no biome)'),
+      dimensionsTree(),
+      looseBiomes.length ? h('div', { class: 'id-dim-other' },
+        h('span', { class: 'id-dim-other-label', text: 'Unsorted biomes' }),
+        biomeGroupList(null, 0)) : null),
+    model.sections.size || model.biomes.size ? h('p', { class: 'muted small tk-fhint', text: 'Drag ⋮⋮ to change the order; tap it to rename, move, add a picture or delete.' }) : null);
 
   return h('aside', { class: 'tk-side' }, toggle, panel);
 }
 
 export const saveSection = (s, change) => store.put('sections', s.id, { ...s.data, name: s.name, parent: s.parent, order: s.order, ...change });
+export const saveBiome = (b, change) => {
+  const next = { ...b.data, name: b.name, order: b.order, ...change };
+  if (!next.dimension) delete next.dimension;
+  if (!next.picture) delete next.picture;
+  return store.put('biomes', b.id, next);
+};
+export const saveDimension = (d, change) => store.put('dimensions', d.id, { ...d.data, name: d.name, order: d.order, ...change });
+
+async function moveDimension(model, from, to) {
+  const sibs = [...model.dimensionList()];
+  const [d] = sibs.splice(from, 1);
+  sibs.splice(to, 0, d);
+  const before = sibs[to - 1]?.order ?? null, after = sibs[to + 1]?.order ?? null;
+  const order = orderBetween(before, after);
+  try {
+    if ((before !== null && !(order > before)) || (after !== null && !(order < after))) {
+      for (const [i, x] of sibs.entries()) await saveDimension(x, { order: (i + 1) * 10 });
+    } else {
+      await saveDimension(d, { order });
+    }
+  } catch (err) { errorDialog(err, "The new order couldn't be saved"); }
+}
+
+function dimensionMenu(dim, anchor, ctx, i, sibs) {
+  const { model } = ctx;
+  openPopup({
+    rect: anchor.getBoundingClientRect(),
+    title: dim.name,
+    items: [
+      { label: 'New biome inside', icon: 'plus', onPick: () => newBiomeDialog(ctx, dim.id) },
+      { label: 'Rename', icon: 'edit', onPick: () => nameDialog({ title: 'Rename dimension', value: dim.name, confirm: 'Save', placeholder: 'For example: Aether', onSave: name => saveDimension(dim, { name }) }) },
+      i > 0 ? { label: 'Move up', onPick: () => moveDimension(model, i, i - 1) } : null,
+      i < sibs.length - 1 ? { label: 'Move down', onPick: () => moveDimension(model, i, i + 1) } : null,
+      !dim.builtin ? { label: 'Delete dimension', icon: 'trash', onPick: () => deleteDimension(dim, ctx) } : null,
+    ].filter(Boolean),
+  });
+}
+
+function newDimensionDialog(ctx) {
+  const { model, ui } = ctx;
+  return nameDialog({
+    title: 'New dimension', confirm: 'Make dimension', placeholder: 'For example: Aether',
+    onSave: async name => {
+      const sibs = model.dimensionList();
+      const order = sibs.length ? sibs[sibs.length - 1].order + 10 : 10;
+      const id = newDimensionId();
+      await store.put('dimensions', id, { name, order });
+      ui.go(sectionPath(`dim:${id}`, ui.prefs.view));
+    },
+  });
+}
+
+async function deleteDimension(dim, ctx) {
+  const { model, ui } = ctx;
+  const bs = model.biomesInDimension(dim.id);
+  const ok = await confirmDialog({
+    title: `Delete the dimension “${dim.name}”?`,
+    body: h('p', { text: bs.length ? `${plural(bs.length, 'biome')} in this dimension will stay intact and move to Unsorted biomes (none of their ideas are touched).` : "It has no biomes inside, so nothing else changes." }),
+    confirm: 'Delete dimension', danger: true,
+  });
+  if (!ok) return;
+  try {
+    for (const b of bs) await saveBiome(b, { dimension: null });
+    await store.remove('dimensions', dim.id);
+  } catch (err) { errorDialog(err, "The dimension couldn't be deleted"); return; }
+  toast('Dimension deleted. Push to remove it from GitHub too.');
+  const here = ['list', 'map', 'draw'].some(v => location.hash === sectionHref(`dim:${dim.id}`, v));
+  if (here) ui.leaveTo(sectionPath('all', ui.prefs.view));
+}
+
+async function moveBiome(model, dimId, from, to) {
+  const sibs = [...model.biomesInDimension(dimId)];
+  const [b] = sibs.splice(from, 1);
+  sibs.splice(to, 0, b);
+  const before = sibs[to - 1]?.order ?? null, after = sibs[to + 1]?.order ?? null;
+  const order = orderBetween(before, after);
+  try {
+    if ((before !== null && !(order > before)) || (after !== null && !(order < after))) {
+      for (const [i, x] of sibs.entries()) await saveBiome(x, { order: (i + 1) * 10 });
+    } else {
+      await saveBiome(b, { order });
+    }
+  } catch (err) { errorDialog(err, "The new order couldn't be saved"); }
+}
+
+function moveBiomeDimensionDialog(b, model) {
+  const sel = dimensionSelect(model, b.dimension, { none: 'Unsorted (no dimension)' });
+  return openModal({
+    title: `Move “${b.name}”`,
+    body: [
+      h('label', { class: 'field' }, h('span', { class: 'field-label', text: 'Dimension' }), sel),
+      h('p', { class: 'muted small', text: 'All ideas inside this biome stay right where they are.' }),
+    ],
+    actions: [
+      { id: 'cancel', label: 'Cancel', kind: 'quiet' },
+      {
+        id: 'move', label: 'Move', kind: 'primary',
+        onClick: async close => {
+          const d = sel.value || null;
+          if (d !== b.dimension) {
+            const sibs = model.biomesInDimension(d);
+            await saveBiome(b, { dimension: d, order: sibs.length ? sibs[sibs.length - 1].order + 10 : 10 });
+          }
+          close('moved');
+        },
+      },
+    ],
+  }).result;
+}
+
+/** Upload a picture from device, pick from a drawing, or remove a biome's picture. */
+async function setBiomePictureFile(b, fileOrBlob) {
+  const path = await saveImage(fileOrBlob, b.id);
+  const old = b.picture;
+  await saveBiome(b, { picture: path });
+  if (old && old !== path) await store.removeFile(old);
+}
+
+function pickBiomePictureFromDevice(b) {
+  const input = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', hidden: true });
+  document.body.append(input);
+  input.onchange = async () => {
+    const f = input.files?.[0];
+    input.remove();
+    if (!f) return;
+    try {
+      await setBiomePictureFile(b, f);
+      toast(`Picture saved for ${b.name}.`, { kind: 'ok' });
+    } catch (err) { errorDialog(err, "That picture can't be used"); }
+  };
+  input.click();
+}
+
+async function pickBiomePictureFromDrawing(b) {
+  const blob = await chooseDrawingBlob();
+  if (!blob) return;
+  try {
+    await setBiomePictureFile(b, blob);
+    toast(`Picture saved for ${b.name}.`, { kind: 'ok' });
+  } catch (err) { errorDialog(err, "That drawing couldn't be used"); }
+}
+
+async function removeBiomePicture(b) {
+  const ok = await confirmDialog({
+    title: `Remove the picture from “${b.name}”?`,
+    body: h('p', { text: 'The picture is removed from this biome (its ideas are not changed).' }),
+    confirm: 'Remove picture', danger: true,
+  });
+  if (!ok) return;
+  try {
+    const old = b.picture;
+    await saveBiome(b, { picture: null });
+    if (old) await store.removeFile(old);
+    toast('Picture removed.');
+  } catch (err) { errorDialog(err, "The picture couldn't be removed"); }
+}
+
+function biomePictureMenu(b, anchor) {
+  openPopup({
+    rect: anchor.getBoundingClientRect(),
+    title: `${b.name} picture`,
+    items: [
+      { label: 'Choose from device…', icon: 'image', onPick: () => pickBiomePictureFromDevice(b) },
+      { label: 'Use a drawing…', icon: 'brush', onPick: () => pickBiomePictureFromDrawing(b) },
+      b.picture ? { label: 'Remove picture', icon: 'trash', onPick: () => removeBiomePicture(b) } : null,
+    ].filter(Boolean),
+  });
+}
+
+function previewBiomePicture(b) {
+  openModal({
+    title: b.name,
+    className: 'modal-wide',
+    body: h('div', { class: 'id-biome-lightbox' }, fileImage(b.picture, b.name, { className: 'id-biome-lightbox-pic' })),
+    actions: [{ id: 'close', label: 'Close', kind: 'quiet' }],
+  });
+}
+
+function biomeMenu(b, anchor, ctx, i, sibs) {
+  const { model } = ctx;
+  openPopup({
+    rect: anchor.getBoundingClientRect(),
+    title: b.name,
+    items: [
+      { label: b.picture ? 'Change picture…' : 'Add picture…', icon: 'image', onPick: () => biomePictureMenu(b, anchor) },
+      { label: 'Rename', icon: 'edit', onPick: () => nameDialog({ title: 'Rename biome', value: b.name, confirm: 'Save', placeholder: 'For example: Savanna', onSave: name => saveBiome(b, { name }) }) },
+      { label: 'Move to dimension…', icon: 'portal', onPick: () => moveBiomeDimensionDialog(b, model) },
+      i > 0 ? { label: 'Move up', onPick: () => moveBiome(model, b.dimension, i, i - 1) } : null,
+      i < sibs.length - 1 ? { label: 'Move down', onPick: () => moveBiome(model, b.dimension, i, i + 1) } : null,
+      { label: 'Delete biome', icon: 'trash', onPick: () => deleteBiome(b, ctx) },
+    ].filter(Boolean),
+  });
+}
+
+function newBiomeDialog(ctx, defaultDim = null) {
+  const { model, ui } = ctx;
+  const dimSel = dimensionSelect(model, defaultDim || 'dim-overworld', { none: 'Unsorted (no dimension)' });
+  return nameDialog({
+    title: 'New biome', confirm: 'Make biome', placeholder: 'For example: Savanna',
+    extra: h('label', { class: 'field' }, h('span', { class: 'field-label', text: 'Dimension' }), dimSel),
+    onSave: async name => {
+      const dim = dimSel.value || null;
+      const sibs = model.biomesInDimension(dim);
+      const order = sibs.length ? sibs[sibs.length - 1].order + 10 : 10;
+      const id = newBiomeId();
+      await store.put('biomes', id, { name, order, ...(dim ? { dimension: dim } : {}) });
+      ui.go(sectionPath(`b:${id}`, ui.prefs.view));
+    },
+  });
+}
+
+async function deleteBiome(b, ctx) {
+  const { model, ui } = ctx;
+  const tagged = model.ideasIn(`b:${b.id}`);
+  const ok = await confirmDialog({
+    title: `Delete the biome “${b.name}”?`,
+    body: h('p', { text: tagged.length ? `${plural(tagged.length, 'idea')} tagged with this biome will keep their section and move to General (or their other biomes).` : "No ideas use this biome, so nothing else changes." }),
+    confirm: 'Delete biome', danger: true,
+  });
+  if (!ok) return;
+  try {
+    for (const i of tagged) {
+      if (i.data.biomes.includes(b.id)) {
+        await store.put('ideas', i.id, storableIdea({ ...i.data, biomes: i.data.biomes.filter(x => x !== b.id) }));
+      }
+    }
+    if (b.picture) await store.removeFile(b.picture);
+    for (const f of await store.files()) {
+      if (isFileOfPage(f.path, b.id)) await store.removeFile(f.path);
+    }
+    await store.remove('biomes', b.id);
+  } catch (err) { errorDialog(err, "The biome couldn't be deleted"); return; }
+  toast('Biome deleted. Push to remove it from GitHub too.');
+  const here = ['list', 'map', 'draw'].some(v => location.hash === sectionHref(`b:${b.id}`, v));
+  if (here) ui.leaveTo(sectionPath('all', ui.prefs.view));
+}
 
 async function moveSection(model, parent, from, to) {
   const sibs = [...model.childrenOf(parent)];
@@ -369,9 +704,19 @@ function ideaDrag(el, handle, idea, ctx) {
       }
       const head = under?.closest('.id-shead');
       const block = head?.closest('.id-sblock');
-      if (block?.dataset.section) return { to: { kind: 'section', key: block.dataset.section === 'none' ? null : block.dataset.section }, lit: head };
+      if (block?.dataset.section) {
+        const bk = block.dataset.biome;
+        const extra = bk ? { biomes: bk === 'none' ? [] : [bk] } : {};
+        return { to: { kind: 'section', key: block.dataset.section === 'none' ? null : block.dataset.section, ...extra }, lit: head };
+      }
       const link = under?.closest('.tk-flink');
-      if (link && link.dataset.key && link.dataset.key !== 'all') return { to: { kind: 'section', key: link.dataset.key === 'none' ? null : link.dataset.key }, lit: link };
+      if (link && link.dataset.key && link.dataset.key !== 'all' && !link.dataset.key.startsWith('dim:')) {
+        if (link.dataset.key.startsWith('b:')) {
+          const bk = link.dataset.key.slice(2);
+          return { to: { kind: 'biome', biomes: bk === 'none' ? [] : [bk] }, lit: link };
+        }
+        return { to: { kind: 'section', key: link.dataset.key === 'none' ? null : link.dataset.key }, lit: link };
+      }
       return null;
     }
     const place = () => {
@@ -437,25 +782,85 @@ function ideaDrag(el, handle, idea, ctx) {
 function homeView(el, ctx, key, mode = 'list') {
   const { model, wiki, ui } = ctx;
   if (ui.prefs.view !== mode) { ui.prefs.view = mode; ui.savePrefs(); }
-  if (key !== 'all' && key !== 'none' && !model.section(key)) {
+  const biomeMode = isBiomeKey(key);
+  const biomeKey = biomeMode ? key.slice(2) : null;
+  const biomeObj = biomeMode && biomeKey !== 'none' ? model.biome(biomeKey) : null;
+  const dimMode = isDimKey(key);
+  const dimId = dimMode ? key.slice(4) : null;
+  const dimObj = dimMode ? model.dimension(dimId) : null;
+  if (biomeMode) {
+    if (biomeKey !== 'none' && !biomeObj) {
+      clear(el, topNav(ui, '', { href: '#/ideas', label: 'Ideas' }),
+        h('div', { class: 'notice' }, h('p', { text: "This biome doesn't exist (anymore)." })));
+      return;
+    }
+  } else if (dimMode) {
+    if (!dimObj) {
+      clear(el, topNav(ui, '', { href: '#/ideas', label: 'Ideas' }),
+        h('div', { class: 'notice' }, h('p', { text: "This dimension doesn't exist (anymore)." })));
+      return;
+    }
+  } else if (key !== 'all' && key !== 'none' && !model.section(key)) {
     clear(el, topNav(ui, '', { href: '#/ideas', label: 'Ideas' }),
       h('div', { class: 'notice' }, h('p', { text: "This section doesn't exist (anymore)." })));
     return;
   }
+  const viewCtx = biomeMode ? { ...ctx, hideBiomeTags: true } : ctx;
   const title = sectionTitle(model, key);
   document.title = `${title} · Ideas · ${APP_TITLE}`;
 
   /* Quick capture */
+  const dimBiomes = dimMode ? model.biomesInDimension(dimId) : [];
+  const addDimBiome = dimMode && dimBiomes.length ? h('select', { class: 'input id-add-sec', name: 'addBiome', 'aria-label': 'Biome for new idea' },
+    dimBiomes.map(b => h('option', { value: b.id, text: b.name }))) : null;
+  const addSec = (biomeMode || dimMode) ? sectionSelect(model, ui.lastBiomeSec || model.childrenOf(null)[0]?.id || '', { none: 'Not sorted', name: 'addSection', label: 'Section for new idea' }) : null;
+  if (addSec) {
+    addSec.classList.add('id-add-sec');
+    addSec.addEventListener('change', () => { ui.lastBiomeSec = addSec.value; });
+  }
   const addInput = h('input', {
     class: 'input tk-add-input', type: 'text', autocomplete: 'off', enterkeyhint: 'done', maxLength: 200,
-    placeholder: 'Add an idea, then press Enter', 'aria-label': 'New idea', dataset: { focusKey: 'idea-add' },
+    placeholder: (biomeMode || dimMode) ? `Add an idea to ${title}, then press Enter` : 'Add an idea, then press Enter',
+    'aria-label': 'New idea', dataset: { focusKey: 'idea-add' },
   });
   async function add() {
     const t = addInput.value.trim();
     if (!t) { addInput.focus(); return; }
     addInput.value = '';
     try {
-      await createIdea({ title: t, section: key === 'all' || key === 'none' ? null : key });
+      if (dimMode) {
+      const bs = model.biomesInDimension(dimId);
+      const tops = model.childrenOf(null);
+      clear(content,
+        !bs.length ? h('p', { class: 'muted tk-empty', text: 'No biomes in this dimension yet. Use "+ Biome" on the left to add one.' }) : null,
+        bs.map(b => {
+          const fid = `dimb:${b.id}`;
+          const folded = ui.isFolded(fid);
+          const cnt = model.count(`b:${b.id}`);
+          const loose = model.topIdeasInBiome(b.id, null);
+          return h('section', { class: 'id-sblock id-dim-bblock' },
+            h('h2', { class: 'id-shead' },
+              h('button', {
+                type: 'button', class: 'id-fold', 'aria-expanded': String(!folded),
+                'aria-label': `${folded ? 'Show' : 'Hide'} ${b.name}`, onclick: () => ui.toggleFold(fid),
+              }, folded ? '▸' : '▾'),
+              h('a', { href: sectionHref(`b:${b.id}`), text: b.name }),
+              h('span', { class: 'id-scount', text: cnt ? plural(cnt, 'idea') : 'empty' })),
+            folded ? null : h('div', { class: 'id-subs' },
+              tops.map(s => biomeSectionBlock(s, b.id, { ...ctx, hideBiomeTags: true }, 1)),
+              loose.length ? h('section', { class: 'id-sblock', dataset: { section: 'none', biome: b.id } },
+                h('h3', { class: 'id-shead' }, h('span', { class: 'id-fold id-fold-none', 'aria-hidden': 'true' }), h('a', { href: sectionHref('none'), text: 'Not sorted' })),
+                outline(loose, { ...ctx, hideBiomeTags: true })) : null));
+        }));
+      return;
+    }
+    if (biomeMode) {
+        await createIdea({ title: t, section: addSec?.value || null, biomes: biomeKey === 'none' ? [] : [biomeKey] });
+      } else if (dimMode) {
+        await createIdea({ title: t, section: addSec?.value || null, biomes: addDimBiome?.value ? [addDimBiome.value] : [] });
+      } else {
+        await createIdea({ title: t, section: key === 'all' || key === 'none' ? null : key });
+      }
     } catch (err) { errorDialog(err, "The idea couldn't be saved"); }
   }
   addInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
@@ -486,66 +891,109 @@ function homeView(el, ctx, key, mode = 'list') {
         : h('p', { class: 'muted tk-empty', text: 'No ideas match the search.' }));
       return;
     }
+    if (biomeMode) {
+      const tops = model.childrenOf(null);
+      const loose = model.topIdeasInBiome(biomeKey, null);
+      clear(content,
+        !tops.length && !loose.length ? h('p', { class: 'muted tk-empty', text: 'No sections yet. Type an idea above and press Enter.' }) : null,
+        tops.map(s => biomeSectionBlock(s, biomeKey, viewCtx)),
+        loose.length ? h('section', { class: 'id-sblock', dataset: { section: 'none', biome: biomeKey } },
+          h('h2', { class: 'id-shead' }, h('span', { class: 'id-fold id-fold-none', 'aria-hidden': 'true' }), h('a', { href: sectionHref('none'), text: 'Not sorted' }),
+            h('span', { class: 'id-scount', text: plural(loose.reduce((sum, i) => sum + model.branch(i.id).size, 0), 'idea') })),
+          outline(loose, viewCtx)) : null);
+      return;
+    }
     if (key === 'all') {
       const tops = model.childrenOf(null);
       const loose = model.topIdeas(null);
       clear(content,
         !all.length && !tops.length ? h('p', { class: 'muted tk-empty', text: 'No ideas yet. Type one above and press Enter.' }) : null,
-        tops.map(s => sectionBlock(s, ctx)),
+        tops.map(s => sectionBlock(s, viewCtx)),
         loose.length ? h('section', { class: 'id-sblock', dataset: { section: 'none' } },
           h('h2', { class: 'id-shead' }, h('span', { class: 'id-fold id-fold-none', 'aria-hidden': 'true' }), h('a', { href: sectionHref('none'), text: 'Not sorted' }),
             h('span', { class: 'id-scount', text: plural(model.count('none'), 'idea') })),
-          outline(loose, ctx)) : null);
+          outline(loose, viewCtx)) : null);
       return;
     }
     const own = model.topIdeas(key === 'none' ? null : key);
     const subs = key === 'none' ? [] : model.childrenOf(key);
     clear(content,
-      outline(own, ctx),
+      outline(own, viewCtx),
       !own.length ? h('p', { class: 'muted tk-empty', text: subs.length ? 'No ideas straight in this section yet. Type one above and press Enter.' : 'Nothing here yet. Type an idea above and press Enter.' }) : null,
-      subs.length ? h('div', { class: 'id-subs id-subs-top' }, subs.map(s => sectionBlock(s, ctx))) : null);
+      subs.length ? h('div', { class: 'id-subs id-subs-top' }, subs.map(s => sectionBlock(s, viewCtx))) : null);
   }
   /* List, mind map or drawings */
   const viewBtn = (v, label, ic) => h('a', {
     class: 'seg-btn', role: 'button', 'aria-pressed': String(mode === v), href: sectionHref(key, v), dataset: { view: v },
     onclick: e => { e.preventDefault(); if (mode !== v) ui.switchTo(sectionPath(key, v)); },
   }, icon(ic, { size: 14 }), h('span', { class: 'seg-label', text: label }));
-  const addRow = h('div', { class: 'tk-add' }, addInput,
+  const addRow = h('div', { class: 'tk-add' }, addInput, addDimBiome, addSec,
     h('button', { type: 'button', class: 'btn btn-primary tk-add-btn', onclick: add, 'aria-label': 'Add' }, icon('plus', { size: 18 }), h('span', { class: 'tk-add-label', text: 'Add' })));
-  let screen = null;
+  let screen = null, galleryEl = null;
   if (mode === 'map') {
     screen = mapScreen(ctx, key, addRow);   // the add box goes with the map (it stays in full screen)
     clear(content, screen ? screen.el : h('p', { class: 'muted tk-empty', text: 'Nothing here yet. Type an idea above and press Enter.' }));
   } else if (mode === 'draw') {
-    clear(content, galleryContent(ctx, key));
+    galleryEl = galleryContent(ctx, key);
+    clear(content, galleryEl);
   } else {
     drawContent();
   }
-  const here = key === 'all' || key === 'none' ? null : key;
+  const here = key === 'all' || key === 'none' || biomeMode || dimMode ? null : key;
   const openTabs = mode === 'draw' ? openDrawingTabs() : null;
   const stillOpen = openTabs ? openTabs.open.filter(id => ctx.drawings.get(id)) : [];
+  const hasDrawings = mode === 'draw' && ctx.drawings.inSection(key, model).length > 0;
   const newDrawingRow = mode === 'draw' ? h('div', { class: 'dg-head' },
     h('button', { type: 'button', class: 'btn btn-primary', onclick: () => newDrawingDialog(ctx, { section: here }) },
       icon('plus', { size: 16 }), 'New drawing'),
     h('button', { type: 'button', class: 'btn', onclick: () => addReferenceFromDevice(ctx, { section: here }) },
-      icon('image', { size: 16 }), 'Add a reference picture'),
+      icon('image', { size: 16 }), 'Import images'),
+    hasDrawings ? h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => galleryEl?.enterSelect?.() },
+      icon('check', { size: 16 }), 'Select') : null,
     stillOpen.length ? h('a', {
       class: 'btn dg-open-tabs', href: `#/ideas/draw/${encodeURIComponent(stillOpen.includes(openTabs.active) ? openTabs.active : stillOpen[0])}`,
     }, icon('brush', { size: 16 }), `Open drawings (${stillOpen.length})`) : null) : null;
+
+  const addPicBtn = biomeObj && !biomeObj.picture ? h('button', {
+    type: 'button', class: 'btn btn-small btn-quiet id-add-pic-btn',
+    onclick: e => biomePictureMenu(biomeObj, e.currentTarget),
+  }, icon('image', { size: 15 }), 'Add picture') : null;
+
+  const biomeBanner = biomeObj?.picture && mode !== 'map' ? h('div', { class: 'id-biome-pic-card' },
+    h('button', {
+      type: 'button', class: 'id-biome-pic-open', title: 'Click to view larger',
+      onclick: () => previewBiomePicture(biomeObj),
+    }, fileImage(biomeObj.picture, biomeObj.name, { className: 'id-biome-pic' })),
+    h('div', { class: 'id-biome-pic-actions' },
+      h('button', { type: 'button', class: 'btn btn-small', onclick: () => pickBiomePictureFromDevice(biomeObj) }, icon('image', { size: 14 }), 'Change picture'),
+      h('button', { type: 'button', class: 'btn btn-small btn-quiet', onclick: () => pickBiomePictureFromDrawing(biomeObj) }, icon('brush', { size: 14 }), 'From a drawing'),
+      h('button', { type: 'button', class: 'btn btn-small btn-quiet', onclick: () => removeBiomePicture(biomeObj) }, icon('trash', { size: 14 }), 'Remove'))) : null;
+
+  const biomeDim = biomeObj?.dimension ? model.dimension(biomeObj.dimension) : null;
+  const nav = biomeMode
+    ? topNav(ui, biomeDim ? sectionPath(`dim:${biomeDim.id}`, mode) : sectionPath('all', mode),
+      { href: sectionHref('all', mode), label: 'Ideas' },
+      ...(biomeDim ? [{ href: sectionHref(`dim:${biomeDim.id}`, mode), label: biomeDim.name }] : []),
+      { label: title })
+    : dimMode
+      ? topNav(ui, sectionPath('all', mode), { href: sectionHref('all', mode), label: 'Ideas' }, { label: title })
+      : key !== 'all' && key !== 'none'
+        ? topNav(ui, model.section(key).parent ? sectionPath(model.section(key).parent, mode) : sectionPath('all', mode), { href: sectionHref('all', mode), label: 'Ideas' },
+          ...model.path(key).slice(0, -1).map(s => ({ href: sectionHref(s.id, mode), label: s.name })), { label: title })
+        : null;
 
   const n = mode === 'draw' ? ctx.drawings.inSection(key, model).length : model.count(key);
   clear(el, h('div', { class: 'tk-layout id-layout' },
     sectionPanel(ctx, key),
     h('div', { class: 'tk-main' },
-      key !== 'all' && key !== 'none'
-        ? topNav(ui, model.section(key).parent ? sectionPath(model.section(key).parent, mode) : sectionPath('all', mode), { href: sectionHref('all', mode), label: 'Ideas' },
-          ...model.path(key).slice(0, -1).map(s => ({ href: sectionHref(s.id, mode), label: s.name })), { label: title })
-        : null,
+      nav,
       h('div', { class: 'tab-head tk-head' }, h('h1', { text: title }), h('span', { class: 'muted', text: plural(n, mode === 'draw' ? 'drawing' : 'idea') }),
+        addPicBtn,
         h('div', { class: 'seg head-action id-views', role: 'group', 'aria-label': 'View' }, viewBtn('list', 'List', 'tasks'), viewBtn('map', 'Map', 'mindmap'), viewBtn('draw', 'Drawings', 'brush'))),
+      biomeBanner,
       screen || mode === 'draw' ? newDrawingRow : addRow,
       mode === 'list' ? h('div', { class: 'tk-filters' }, search) : null,
       content)));
   screen?.mounted();
-  return screen ? () => screen.cleanup() : null;
+  return screen ? () => screen.cleanup() : galleryEl ? () => galleryEl.cleanup?.() : null;
 }
