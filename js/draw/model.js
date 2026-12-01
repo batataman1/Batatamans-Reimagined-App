@@ -50,12 +50,29 @@ export const FREE_SHAPES = {
 
 const clampSide = v => Math.max(1, Math.min(MAX_SIDE, Math.round(Number(v) || 0)));
 
-/** A drawing record with every key present and sane. */
+/** A drawing record with every key present and sane. Legacy "reference" records open as normal editable drawings. */
 export function normalizeDrawing(d) {
   if (d?.kind === 'reference') {
-    const side = v => Math.max(1, Math.min(8192, Math.round(Number(v) || 1)));
-    return { ...d, name: String(d?.name || '').trim() || 'Picture', section: d?.section || null, idea: d?.idea || null,
-      width: side(d.width), height: side(d.height), scale: 1, kind: 'reference' };
+    const rawW = Math.max(1, Math.round(Number(d.width) || 16));
+    const rawH = Math.max(1, Math.round(Number(d.height) || 16));
+    const isPixel = Math.max(rawW, rawH) <= MAX_SIDE;
+    let width, height, scale, kind;
+    if (isPixel) {
+      width = rawW; height = rawH; scale = scaleFor(width, height); kind = 'pixel';
+    } else {
+      const f = Math.min(1, FINE / Math.max(rawW, rawH));
+      scale = 2;
+      width = clampSide(Math.round((rawW * f) / scale));
+      height = clampSide(Math.round((rawH * f) / scale));
+      kind = 'free';
+    }
+    return {
+      ...d,
+      name: String(d?.name || '').trim() || 'Picture',
+      section: d?.section || null,
+      idea: d?.idea || null,
+      width, height, scale, kind,
+    };
   }
   const width = clampSide(d?.width || 16), height = clampSide(d?.height || 16);
   const scale = Number.isInteger(d?.scale) && d.scale >= 1 && d.scale <= 64 ? d.scale : scaleFor(width, height);
@@ -131,39 +148,50 @@ export async function removeDrawing(id, data = null) {
   await store.remove('drawings', id);
 }
 
-/* ---------- Reference pictures ---------- */
+/* ---------- Importing images as editable drawings ---------- */
 
 const REF_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
-const REF_MAX_SIDE = 1600, REF_SHRINK_OVER = 1.5 * 1024 * 1024, REF_MAX_BYTES = 20 * 1024 * 1024;
+const REF_MAX_BYTES = 20 * 1024 * 1024;
 
 /**
- * Save a picture from the device as a reference: big photos are shrunk to WebP (1600 px on the
- * long side); small pictures (like a 16 x 16 texture) are kept exactly as they are.
+ * Import an image (e.g. a Minecraft UV map, texture, or reference image) as a fully editable drawing.
+ * - Up to 512 x 512: opens as pixel art at exact 1 pixel = 1 square (sharp nearest-neighbor, full RGBA).
+ * - Over 512 px on a side: fits within 1024 fine pixels as a smooth free drawing (still editable with all tools).
  */
 export async function importReference(file, { section = null, idea = null } = {}) {
   if (!file || !REF_TYPES[file.type]) throw new Error("That file isn't a picture the app can use. Use a PNG, JPG, WebP or GIF.");
   if (file.size > REF_MAX_BYTES) throw new Error('That picture is bigger than 20 MB. Make it smaller first.');
   let bmp;
   try { bmp = await createImageBitmap(file); } catch { throw new Error("This picture couldn't be opened."); }
-  let blob = file, type = file.type, width = bmp.width, height = bmp.height;
-  const f = Math.min(1, REF_MAX_SIDE / Math.max(width, height));
-  if (f < 1 || file.size > REF_SHRINK_OVER || type === 'image/gif') {
-    const c = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(width * f)), height: Math.max(1, Math.round(height * f)) });
-    const g = c.getContext('2d');
-    g.imageSmoothingQuality = 'high';
-    g.drawImage(bmp, 0, 0, c.width, c.height);
-    const smaller = await new Promise(r => c.toBlob(r, type === 'image/gif' ? 'image/png' : 'image/webp', 0.92));
-    if (smaller) { blob = smaller; type = smaller.type; width = c.width; height = c.height; }
+  const isPixel = Math.max(bmp.width, bmp.height) <= MAX_SIDE;
+  let width, height, scale, kind;
+  if (isPixel) {
+    width = bmp.width;
+    height = bmp.height;
+    scale = scaleFor(width, height);
+    kind = 'pixel';
+  } else {
+    const f = Math.min(1, FINE / Math.max(bmp.width, bmp.height));
+    scale = 2;
+    width = clampSide(Math.round((bmp.width * f) / scale));
+    height = clampSide(Math.round((bmp.height * f) / scale));
+    kind = 'free';
   }
+  const c = Object.assign(document.createElement('canvas'), { width: width * scale, height: height * scale });
+  const g = c.getContext('2d');
+  g.imageSmoothingEnabled = !isPixel;
+  if (!isPixel) g.imageSmoothingQuality = 'high';
+  g.drawImage(bmp, 0, 0, c.width, c.height);
   bmp.close?.();
+  const blob = await new Promise((resolve, reject) => c.toBlob(b => (b ? resolve(b) : reject(new Error("The picture couldn't be imported"))), 'image/png'));
   const id = newDrawingId();
-  const path = `drawings/${id}.${REF_TYPES[type] || 'png'}`;
-  const name = String(file.name || '').replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ').trim().slice(0, 60) || 'Picture';
-  const data = normalizeDrawing({ name, section, idea, kind: 'reference', width, height, file: path, created: new Date().toISOString() });
-  await store.putFile(path, blob, { source: 'draw' });
+  const name = String(file.name || '').replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ').trim().slice(0, 60) || 'Drawing';
+  const data = storableDrawing({ name, section, idea, kind, width, height, scale, created: new Date().toISOString() });
+  await store.putFile(drawingFile(id), blob, { source: 'draw' });
   await store.put('drawings', id, data);
   return { id, data };
 }
+export const importImage = importReference;
 
 /* ---------- Colours ---------- */
 

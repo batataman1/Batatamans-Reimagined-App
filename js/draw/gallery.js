@@ -351,10 +351,15 @@ export function ideaDrawingsBox({ ideaId, section, ui }) {
       list.length
         ? h('div', { class: 'dg-grid small' }, list.map(d => drawingCard(d, ctx, { small: true })))
         : h('p', { class: 'muted small', text: 'No drawings yet. Sketch the idea, or make its texture.' }),
-      h('div', { class: 'button-row' }, h('button', {
-        type: 'button', class: 'btn btn-small',
-        onclick: () => newDrawingDialog(ctx, { section: section(), idea: ideaId }),
-      }, icon('plus', { size: 14 }), 'New drawing for this idea')));
+      h('div', { class: 'button-row' },
+        h('button', {
+          type: 'button', class: 'btn btn-small',
+          onclick: () => newDrawingDialog(ctx, { section: section(), idea: ideaId }),
+        }, icon('plus', { size: 14 }), 'New drawing for this idea'),
+        h('button', {
+          type: 'button', class: 'btn btn-small btn-quiet',
+          onclick: () => addReferenceFromDevice(ctx, { section: section(), idea: ideaId }),
+        }, icon('image', { size: 14 }), 'Import image')));
   }
   const off = store.on(e => {
     if (e?.type === 'sync' || e?.collection === 'drawings' || (e?.type === 'file' && String(e.path || '').startsWith('drawings/'))) draw();

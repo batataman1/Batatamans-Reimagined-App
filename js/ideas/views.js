@@ -945,7 +945,7 @@ function homeView(el, ctx, key, mode = 'list') {
     h('button', { type: 'button', class: 'btn btn-primary', onclick: () => newDrawingDialog(ctx, { section: here }) },
       icon('plus', { size: 16 }), 'New drawing'),
     h('button', { type: 'button', class: 'btn', onclick: () => addReferenceFromDevice(ctx, { section: here }) },
-      icon('image', { size: 16 }), 'Add a reference picture'),
+      icon('image', { size: 16 }), 'Import image'),
     stillOpen.length ? h('a', {
       class: 'btn dg-open-tabs', href: `#/ideas/draw/${encodeURIComponent(stillOpen.includes(openTabs.active) ? openTabs.active : stillOpen[0])}`,
     }, icon('brush', { size: 16 }), `Open drawings (${stillOpen.length})`) : null) : null;

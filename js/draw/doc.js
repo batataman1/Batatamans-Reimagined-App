@@ -10,7 +10,7 @@ import { h } from '../core/util.js';
 import { store } from '../core/store.js';
 import { errorDialog } from '../ui/dialogs.js';
 import { createEngine } from './engine.js';
-import { fileOf, storableDrawing, normalizeDrawing, rgbToHex } from './model.js';
+import { fileOf, drawingFile, storableDrawing, normalizeDrawing, rgbToHex } from './model.js';
 
 const SAVE_AFTER = 900;
 const ZOOM_MAX = 16;
@@ -38,9 +38,14 @@ export function createDoc(d, ws) {
     setStatus('Saving…');
     saving = (async () => {
       const blob = await engine.toBlob();
-      const row = await store.putFile(fileOf({ id, data: rec }), blob, { source: 'draw' });
+      const oldFile = rec.file && rec.file !== drawingFile(id) ? rec.file : null;
+      const nextRec = storableDrawing(rec);
+      delete nextRec.file;
+      rec = nextRec;
+      const row = await store.putFile(drawingFile(id), blob, { source: 'draw' });
       fileStamp = row.updatedAt;
-      await store.put('drawings', id, storableDrawing(rec), { source: 'draw' });
+      if (oldFile) await store.removeFile(oldFile);
+      await store.put('drawings', id, nextRec, { source: 'draw' });
     })();
     try { await saving; if (!closed) setStatus('Saved on this device'); }
     catch (err) { unsaved = true; setStatus('Not saved'); errorDialog(err, "The drawing couldn't be saved"); }

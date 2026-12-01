@@ -522,7 +522,7 @@ function createWorkspace() {
       items: [
         { label: 'New drawing…', icon: 'plus', onPick: () => newDrawingDialog(ctx, { section: recOf(tabs.active)?.section || null }) },
         { label: 'Open a drawing…', icon: 'brush', onPick: () => openList(anchor) },
-        { label: 'Add a reference picture…', icon: 'image', onPick: () => addReference({ split: false }) },
+        { label: 'Import image…', icon: 'image', onPick: () => addReference({ split: false }) },
       ],
     });
   }
@@ -536,21 +536,35 @@ function createWorkspace() {
     });
   }
 
-  /** A picture from the device: saved as a reference, shown next to the drawing (split screen). */
-  function addReference({ split = true } = {}) {
+  /** Import a picture from the device as a fully editable drawing (new tab or split screen). */
+  function addReference({ split = false } = {}) {
     fileInput.value = '';
     fileInput.onchange = async () => {
       const file = fileInput.files?.[0];
       if (!file) return;
       const base = recOf(tabs.active);
       try {
-        const ref = await importReference(file, { section: base?.section || null, idea: base?.idea || null });
+        const imported = await importReference(file, { section: base?.section || null, idea: base?.idea || null });
         await refresh();
-        if (!tabs.open.includes(ref.id)) tabs.open.push(ref.id);
-        if (split && tabs.active && !docs.get(tabs.active)?.isRef) splitWith(ref.id, 1);
-        else activate(ref.id);
-        toast('Picture added. Tap it to pick a colour.');
-      } catch (err) { errorDialog(err, "The picture couldn't be added"); }
+        if (!tabs.open.includes(imported.id)) tabs.open.push(imported.id);
+        if (split && tabs.active) splitWith(imported.id, 1);
+        activate(imported.id);
+        toast(split
+          ? 'Image imported in split screen — edit it directly or pick colours with the eyedropper.'
+          : `Imported “${imported.data.name}” (${imported.data.width} × ${imported.data.height}) as an editable drawing.`);
+      } catch (err) { errorDialog(err, "The picture couldn't be imported"); }
+    };
+    fileInput.click();
+  }
+
+  /** Paste an image file from the device directly onto the current drawing as a floating piece. */
+  function importIntoCurrent(d) {
+    if (!d || d.isRef) return;
+    fileInput.value = '';
+    fileInput.onchange = async () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      await pastePicture(d, file);
     };
     fileInput.click();
   }
@@ -939,8 +953,11 @@ function createWorkspace() {
     const fits = c.width <= e.width && c.height <= e.height;
     const f = fits ? k : Math.min(e.W / c.width, e.H / c.height, k);
     const piece = scalePiece(pieceFromCanvas(c), f, !fits);
+    const exact = c.width === e.width && c.height === e.height;
     const mid = d.viewCenter();
-    d.engine.pasteFloat(piece, { x: Math.round((mid.x - piece.w / 2) / k) * k, y: Math.round((mid.y - piece.h / 2) / k) * k, pixel: d.st.mode === 'pixel' });
+    const x = exact ? 0 : Math.round((mid.x - piece.w / 2) / k) * k;
+    const y = exact ? 0 : Math.round((mid.y - piece.h / 2) / k) * k;
+    d.engine.pasteFloat(piece, { x, y, pixel: d.st.mode === 'pixel' });
     afterChange(d);
     toast(fits ? 'Pasted, one pixel per square. Drag it into place, then tap Done.' : 'Pasted (made smaller to fit). Drag it into place, then tap Done.');
   }
@@ -1118,7 +1135,8 @@ function createWorkspace() {
         splitShown() ? { label: 'Swap sides', icon: 'swap', onPick: swapSides } : null,
         splitShown() ? { label: 'Close split screen', icon: 'close', onPick: closeSplit }
           : others.length ? { label: 'Split screen with…', icon: 'split', onPick: () => splitList(anchor) } : null,
-        { label: 'Add a reference picture…', icon: 'image', onPick: () => addReference() },
+        ref ? null : { label: 'Import image onto this canvas…', icon: 'paste', onPick: () => importIntoCurrent(d) },
+        { label: 'Import image (split screen)…', icon: 'image', onPick: () => addReference({ split: true }) },
         ref ? null : { label: 'Export PNG…', icon: 'download', onPick: () => exportDialog({ id: d.id, data: d.rec }, d.engine) },
         ref ? null : { label: 'Use as a wiki page picture…', icon: 'book', onPick: async () => { await d.flush(); drawingToWikiDialog({ id: d.id, data: d.rec }, d.engine); } },
         ref ? null : { label: 'Use this drawing as a stamp…', icon: 'stamp', onPick: () => drawingAsStamp(d) },

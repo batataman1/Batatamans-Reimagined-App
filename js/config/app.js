@@ -1,7 +1,7 @@
 // App-wide settings. Nothing secret belongs here: this file is public on GitHub Pages.
 
 export const APP_NAME = "Batataman's Reimagined";
-export const APP_VERSION = '0.12.0 (mind map zoom-out, balanced tidy up, full-length arrows, uncropped biome pictures)';
+export const APP_VERSION = '0.13.0 (editable image & UV map imports in Draw tab)';
 
 // Pre-filled in the Connect to GitHub form. The token is never stored in code.
 export const DEFAULT_OWNER = 'batataman1';

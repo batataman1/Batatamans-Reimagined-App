@@ -1269,7 +1269,8 @@ export function createEngine({ width, height, scale }) {
       if (!blob) return;
       const bmp = await createImageBitmap(blob);
       ctx.clearRect(0, 0, W, H);
-      ctx.imageSmoothingEnabled = false;
+      ctx.imageSmoothingEnabled = bmp.width > W || bmp.height > H;
+      if (ctx.imageSmoothingEnabled) ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(bmp, 0, 0, W, H);
       bmp.close?.();
     },
