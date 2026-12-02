@@ -216,6 +216,7 @@ export function placeAll(world, localPos = {}) {
   if (!world.root) return pos;
   pos.set(world.root.key, { x: 0, y: 0 });
   const savedOf = k => {
+    if (localPos.tidyPos?.[k.key]) return localPos.tidyPos[k.key];
     if (k.kind === 'none') return localPos.nonePos || null;
     if (k.kind === 'bnone') return localPos.bnonePos || null;
     if ((k.kind === 'bsection' || k.kind === 'bnone-sec') && k.biomeKey === 'none') {

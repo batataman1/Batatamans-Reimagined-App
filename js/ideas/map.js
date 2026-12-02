@@ -375,9 +375,10 @@ export function mapScreen(ctx, key, addRow = null) {
 
   /* ---------- Saving (with Undo) ---------- */
 
-  async function snapshot(nodes) {
+  async function snapshot(nodes, { includeTidy = false } = {}) {
     const items = [];
     const seen = new Set();
+    if (includeTidy) items.push({ pref: 'tidyPos', data: structuredClone(ui.prefs.tidyPos || {}) });
     for (const n of nodes) {
       if (n.kind === 'idea') {
         const k = `ideas/${n.id}`;
@@ -457,6 +458,11 @@ export function mapScreen(ctx, key, addRow = null) {
   async function writePlace(n, p, opts) {
     const at = { x: Math.round(p.x), y: Math.round(p.y) };
     n.saved = at;
+    // A bubble you manually drag takes over from any device-only Tidy up override.
+    if (ui.prefs.tidyPos?.[n.key]) {
+      delete ui.prefs.tidyPos[n.key];
+      ui.savePrefs();
+    }
     if (n.kind === 'idea') await writeIdea(n.id, { map: at }, opts);
     else if (n.kind === 'section') await writeSection(n.id, { map: at }, opts);
     else if (n.kind === 'biome') await writeBiome(n.id, { map: at }, opts);
@@ -469,17 +475,33 @@ export function mapScreen(ctx, key, addRow = null) {
     else if (n.kind === 'bnone') { ui.prefs.bnonePos = at; ui.savePrefs(); }
   }
   const isLocalOnly = n => n.kind === 'none' || n.kind === 'bnone' || ((n.kind === 'bsection' || n.kind === 'bnone-sec') && n.biomeKey === 'none');
-  /** Save moved bubbles silently (no DOM teardown, no flicker or snap-back). */
+  /** Save moved bubbles silently (no DOM teardown, no flicker or snap-back).
+   *  Untouched children are pinned locally on this device so moving 1 bubble never dirties its children on GitHub. */
   async function savePlaces(nodes, label) {
-    const all = new Set(nodes);
-    for (const n of nodes) for (const c of n.children) if (!c.saved && !isLocalOnly(c)) all.add(c);
-    const list = [...all].filter(n => !isAnchor(n));
+    const moved = [...new Set(nodes)].filter(n => !isAnchor(n));
+    const movedKeys = new Set(moved.map(n => n.key));
+    ui.prefs.tidyPos ||= {};
+    const toPinLocally = [];
+    for (const n of moved) {
+      for (const c of n.children) {
+        if (movedKeys.has(c.key) || isAnchor(c) || isLocalOnly(c)) continue;
+        if (!c.saved && !ui.prefs.tidyPos[c.key]) toPinLocally.push(c);
+      }
+    }
+    const touchedTidy = toPinLocally.length > 0 || moved.some(n => !!ui.prefs.tidyPos[n.key]);
     ui.mmBusy = true;
     try {
-      remember(label, await snapshot(list));
+      remember(label, await snapshot(moved, { includeTidy: touchedTidy }));
       drawBars();
+      if (toPinLocally.length) {
+        for (const c of toPinLocally) {
+          const cp = pos.get(c.key);
+          if (cp) ui.prefs.tidyPos[c.key] = { x: Math.round(cp.x), y: Math.round(cp.y) };
+        }
+        ui.savePrefs();
+      }
       let anyRecord = false;
-      for (const n of list) {
+      for (const n of moved) {
         if (!isLocalOnly(n)) anyRecord = true;
         await writePlace(n, pos.get(n.key), { silent: true });
       }
@@ -488,31 +510,27 @@ export function mapScreen(ctx, key, addRow = null) {
     finally { ui.mmBusy = false; }
   }
 
+  /** Device-only Tidy up: arranges bubbles neatly in this browser's storage without marking anything to push to GitHub. */
   async function tidy() {
     const ok = await confirmDialog({
       title: 'Tidy up this map?',
-      body: h('p', { text: 'Every bubble on it gets a new, neat place around the middle. Undo puts them back.' }),
+      body: h('p', { text: 'Every bubble on it gets a new, neat place around the middle on this device only (nothing is added to Push). Undo puts them back.' }),
       confirm: 'Tidy up',
     });
     if (!ok) return;
     const places = tidyLayout(center, pos.get(center.key));
-    const list = [...places.keys()].map(k => world.get(k)).filter(n => !isAnchor(n));
-    ui.mmBusy = true;
-    try {
-      remember('Tidy up', await snapshot(list));
-      forgetView = true;
-      clearTimeout(saveTimer);
-      delete ui.prefs.mapViews[viewKey];
-      ui.savePrefs();
-      let anyRecord = false;
-      for (const n of list) {
-        if (!isLocalOnly(n)) anyRecord = true;
-        await writePlace(n, places.get(n.key), { silent: true });
-      }
-      if (anyRecord) store.emit({ type: 'record', collection: 'ideas' });
-      else ui.redraw();
-    } catch (err) { errorDialog(err, "The map couldn't be tidied"); }
-    finally { ui.mmBusy = false; }
+    const list = [...places.keys()].map(k => world.get(k)).filter(n => n && !isAnchor(n));
+    ui.prefs.tidyPos ||= {};
+    remember('Tidy up', [{ pref: 'tidyPos', data: structuredClone(ui.prefs.tidyPos) }]);
+    for (const n of list) {
+      const p = places.get(n.key);
+      ui.prefs.tidyPos[n.key] = { x: Math.round(p.x), y: Math.round(p.y) };
+    }
+    forgetView = true;
+    clearTimeout(saveTimer);
+    delete ui.prefs.mapViews[viewKey];
+    ui.savePrefs();
+    ui.redraw();
   }
 
   /* ---------- Bubble menus ---------- */

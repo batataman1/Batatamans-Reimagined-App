@@ -7,13 +7,53 @@
 // Anything where remote differs from base was changed by another device ("incoming").
 // If an incoming item is also pending here, it changed in both places ("overlap").
 //
-// Push only runs when there is nothing incoming, so it never overwrites another device's work
-// unless the user explicitly chose "Keep mine". GitHub itself also refuses a Push if another
-// device pushed in between (the ref update is not forced).
+// Speed optimizations (v0.16.0):
+// - JSON records are embedded directly inside createTree (0 blob uploads per record, 1 request total).
+// - Binary files (PNGs/images) and Pull downloads run in a parallel worker pool (6-8 at once).
+// - Local Git SHA-1 hashing skips unchanged files before uploading anything.
 
 import { store, isManagedPath, serializeRecord, parseRepoPath } from './store.js';
 import { createClient, GitHubError } from './github.js';
 import { utf8ToBase64, blobToBase64, plural } from './util.js';
+
+const PULL_CONCURRENCY = 8;
+const PUSH_BLOB_CONCURRENCY = 6;
+const MAX_INLINE_ITEM_BYTES = 500_000;
+const MAX_INLINE_TOTAL_BYTES = 2_000_000;
+
+/* ---------- Helpers: local Git SHA-1 & parallel worker pool ---------- */
+
+/** Compute the exact Git blob SHA-1 ("blob <len>\0<bytes>") locally in the browser. */
+async function gitBlobSha(bytes) {
+  if (!globalThis.crypto?.subtle) return null;
+  const head = new TextEncoder().encode(`blob ${bytes.byteLength}\0`);
+  const buf = new Uint8Array(head.byteLength + bytes.byteLength);
+  buf.set(head, 0);
+  buf.set(bytes, head.byteLength);
+  const digest = await crypto.subtle.digest('SHA-1', buf);
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Run `fn(item)` over `items` with up to `limit` tasks in flight at once. Stops launching on first error. */
+async function runPool(items, limit, fn) {
+  if (!items.length) return;
+  let next = 0;
+  let failed = null;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (!failed) {
+      const i = next++;
+      if (i >= items.length) return;
+      try {
+        await fn(items[i], i);
+      } catch (err) {
+        if (!failed) failed = err;
+        return;
+      }
+    }
+  });
+  await Promise.all(workers);
+  if (failed) throw failed;
+}
 
 /* ---------- Connection settings (stored on this device only) ---------- */
 
@@ -88,21 +128,29 @@ function labelForPath(path, pendingItem) {
 /* ---------- Pull ---------- */
 
 /**
- * Download incoming changes.
+ * Download incoming changes in parallel.
  * keepMine: for items changed in both places, keep this device's version (it will be pushed next).
  */
 export async function applyIncoming(gh, plan, { keepMine = false, onProgress } = {}) {
   const todo = plan.incoming.filter(c => !(c.overlap && keepMine));
-  let n = 0;
-  for (const c of todo) {
-    onProgress?.(`Downloading ${++n} of ${todo.length}`);
-    if (c.action === 'remove') {
-      await store.deleteLocal(c.path);
-    } else {
+  const removals = todo.filter(c => c.action === 'remove');
+  const downloads = todo.filter(c => c.action !== 'remove');
+  let done = 0;
+  const total = todo.length;
+
+  for (const c of removals) {
+    onProgress?.(`Updating ${++done} of ${total}`);
+    await store.deleteLocal(c.path);
+  }
+  if (downloads.length) {
+    onProgress?.(`Downloading ${done} of ${total}`);
+    await runPool(downloads, PULL_CONCURRENCY, async c => {
       const blob = await gh.getBlob(c.sha);
       await store.applyRemote(c.path, blob.content);
-    }
+      onProgress?.(`Downloading ${++done} of ${total}`);
+    });
   }
+
   await store.setBase(plan.remote.files);
   await store.setMeta('lastCommit', plan.remote.head);
   await store.setMeta('lastPull', new Date().toISOString());
@@ -116,22 +164,56 @@ export async function applyIncoming(gh, plan, { keepMine = false, onProgress } =
 export async function pushPending(gh, plan, { device = 'This device', onProgress } = {}) {
   if (plan.incoming.length) throw new Error('Pull before pushing.');
   const entries = [];
-  let n = 0, changed = 0, removed = 0;
+  const baseUpdates = new Map();
+  const blobQueue = [];
+  const encoder = new TextEncoder();
+  let changed = 0, removed = 0, inlineBytes = 0;
+
+  onProgress?.(`Preparing ${plural(plan.pending.length, 'item')}`);
 
   for (const item of plan.pending) {
-    onProgress?.(`Uploading ${++n} of ${plan.pending.length}`);
     const inRepo = plan.remote.files.get(item.repoPath);
     if (item.deleted) {
-      if (inRepo) { entries.push({ path: item.repoPath, mode: '100644', type: 'blob', sha: null }); removed++; }
+      if (inRepo) {
+        entries.push({ path: item.repoPath, mode: '100644', type: 'blob', sha: null });
+        baseUpdates.set(item.repoPath, null);
+        removed++;
+      }
       continue;
     }
-    const base64 = item.kind === 'record'
-      ? utf8ToBase64(serializeRecord(item.row))
-      : await blobToBase64(item.row.blob);
-    const { sha } = await gh.createBlob(base64);
-    if (sha === inRepo) continue; // identical to what's already on GitHub
-    entries.push({ path: item.repoPath, mode: '100644', type: 'blob', sha });
-    changed++;
+    if (item.kind === 'record') {
+      const text = serializeRecord(item.row);
+      const bytes = encoder.encode(text);
+      const sha = await gitBlobSha(bytes);
+      if (sha && sha === inRepo) continue; // identical to what's already on GitHub
+      if (sha && bytes.byteLength <= MAX_INLINE_ITEM_BYTES && inlineBytes + bytes.byteLength <= MAX_INLINE_TOTAL_BYTES) {
+        entries.push({ path: item.repoPath, mode: '100644', type: 'blob', content: text });
+        baseUpdates.set(item.repoPath, sha);
+        inlineBytes += bytes.byteLength;
+        changed++;
+      } else {
+        blobQueue.push({ item, inRepo, base64: utf8ToBase64(text) });
+      }
+    } else {
+      const bytes = new Uint8Array(await item.row.blob.arrayBuffer());
+      const sha = await gitBlobSha(bytes);
+      if (sha && sha === inRepo) continue; // identical binary already on GitHub
+      blobQueue.push({ item, inRepo, blob: item.row.blob });
+    }
+  }
+
+  if (blobQueue.length) {
+    let done = 0;
+    onProgress?.(`Uploading pictures (0 of ${blobQueue.length})`);
+    await runPool(blobQueue, PUSH_BLOB_CONCURRENCY, async q => {
+      const base64 = q.base64 ?? await blobToBase64(q.blob);
+      const { sha } = await gh.createBlob(base64);
+      onProgress?.(`Uploading pictures (${++done} of ${blobQueue.length})`);
+      if (sha === q.inRepo) return;
+      entries.push({ path: q.item.repoPath, mode: '100644', type: 'blob', sha });
+      baseUpdates.set(q.item.repoPath, sha);
+      changed++;
+    });
   }
 
   if (entries.length) {
@@ -149,7 +231,7 @@ export async function pushPending(gh, plan, { device = 'This device', onProgress
       throw e;
     }
     const newBase = new Map(plan.remote.files);
-    for (const e of entries) e.sha === null ? newBase.delete(e.path) : newBase.set(e.path, e.sha);
+    for (const [path, sha] of baseUpdates) sha === null ? newBase.delete(path) : newBase.set(path, sha);
     await store.setBase(newBase);
     await store.setMeta('lastCommit', commit.sha);
   } else {

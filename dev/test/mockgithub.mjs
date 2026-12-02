@@ -61,6 +61,7 @@ export function createMockGitHub({ owner = 'batataman1', repo = 'Batatamans-Reim
       const next = new Map(base);
       for (const e of body.tree) {
         if (e.sha === null) { if (!next.has(e.path)) return json(422, { message: `GitRPC::BadObjectState ${e.path}` }); next.delete(e.path); }
+        else if (typeof e.content === 'string') { next.set(e.path, addBlob(Buffer.from(e.content, 'utf8'))); }
         else { if (!blobs.has(e.sha)) return json(422, { message: 'blob missing' }); next.set(e.path, e.sha); }
       }
       return json(201, { sha: addTree(next) });

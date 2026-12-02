@@ -18,10 +18,11 @@ let active = null;
 function loadPrefs() {
   // folded: fold ids (ideas, "s:<section>"); view: "list" | "map" | "draw" (the last one used);
   // mapViews: zoom and position per map; nonePos: where "Not sorted" sits on the map.
-  const p = { folded: [], view: 'list', mapViews: {}, nonePos: null };
+  const p = { folded: [], view: 'list', mapViews: {}, nonePos: null, tidyPos: {} };
   try { Object.assign(p, JSON.parse(localStorage.getItem(PREFS) || '{}')); } catch { /* ignore */ }
   if (!Array.isArray(p.folded)) p.folded = [];
   if (!p.mapViews || typeof p.mapViews !== 'object') p.mapViews = {};
+  if (!p.tidyPos || typeof p.tidyPos !== 'object') p.tidyPos = {};
   return p;
 }
 
