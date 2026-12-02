@@ -238,18 +238,56 @@ export function mapScreen(ctx, key, addRow = null) {
     return out;
   }
 
+  /** Compute a smooth outward curve (around the perimeter away from `center`) when two bubbles
+   *  span a wide angle so the line doesn't cut across the center or behind unrelated bubbles. */
+  function outerCurve(a, b, cPos, { minAngle = 0.38, clearance = 110 } = {}) {
+    const ax = a.x - cPos.x, ay = a.y - cPos.y;
+    const bx = b.x - cPos.x, by = b.y - cPos.y;
+    const ra = Math.hypot(ax, ay), rb = Math.hypot(bx, by);
+    if (ra < 140 || rb < 140) return null;
+    const ta = Math.atan2(ay, ax), tb = Math.atan2(by, bx);
+    let dTheta = (tb - ta + Math.PI) % (2 * Math.PI);
+    if (dTheta < 0) dTheta += 2 * Math.PI;
+    dTheta -= Math.PI;
+    const span = Math.abs(dTheta);
+    if (span <= minAngle) return null;
+    const rTarget = Math.max(ra, rb) + clearance + 160 * (span / Math.PI);
+    const r = v => Math.round(v * 10) / 10;
+    if (span <= 1.85) {
+      const midA = ta + dTheta / 2;
+      const rCtrl = 2 * rTarget - ((ra + rb) / 2) * Math.cos(dTheta / 2);
+      const cx = cPos.x + Math.cos(midA) * rCtrl;
+      const cy = cPos.y + Math.sin(midA) * rCtrl;
+      return { d: `M${a.x},${a.y} Q${r(cx)},${r(cy)} ${b.x},${b.y}`, ctrl: { x: cx, y: cy } };
+    }
+    // Very wide angle (> ~106 deg): cubic Bezier hugging the outside ring cleanly.
+    const a1 = ta + dTheta * 0.33, a2 = ta + dTheta * 0.67;
+    const rc = rTarget * 1.12;
+    const c1x = cPos.x + Math.cos(a1) * rc, c1y = cPos.y + Math.sin(a1) * rc;
+    const c2x = cPos.x + Math.cos(a2) * rc, c2y = cPos.y + Math.sin(a2) * rc;
+    return { d: `M${a.x},${a.y} C${r(c1x)},${r(c1y)} ${r(c2x)},${r(c2y)} ${b.x},${b.y}`, ctrl: null };
+  }
+
+  function appendParentEdge(a, b, cPos, checkArc) {
+    if (checkArc) {
+      const arc = outerCurve(a, b, cPos, { minAngle: 0.42, clearance: 110 });
+      if (arc) { lines.append(svg('path', { class: 'mm-line mm-line-arc', d: arc.d })); return; }
+    }
+    lines.append(svg('line', { class: 'mm-line', x1: a.x, y1: a.y, x2: b.x, y2: b.y }));
+  }
+
   function drawLines() {
     clear(lines);
     let boxesNow = null;   // worked out only when there's an arrow to place
+    const cPos = pos.get(center.key) || { x: 0, y: 0 };
     for (const n of visible) {
+      const shared = (n.extraParents?.length || 0) > 0;
       if (n !== center && n.parent && shown.has(n.parent.key)) {
-        const a = pos.get(n.parent.key), b = pos.get(n.key);
-        lines.append(svg('line', { class: 'mm-line', x1: a.x, y1: a.y, x2: b.x, y2: b.y }));
+        appendParentEdge(pos.get(n.parent.key), pos.get(n.key), cPos, shared);
       }
       for (const ep of n.extraParents || []) {
         if (!shown.has(ep.key)) continue;
-        const a = pos.get(ep.key), b = pos.get(n.key);
-        lines.append(svg('line', { class: 'mm-line', x1: a.x, y1: a.y, x2: b.x, y2: b.y }));
+        appendParentEdge(pos.get(ep.key), pos.get(n.key), cPos, true);
       }
     }
     for (const n of visible) {
@@ -259,10 +297,22 @@ export function mapScreen(ctx, key, addRow = null) {
         if (!other || !shown.has(other.key)) continue;
         const style = LINE_STYLES[c.style] || LINE_STYLES.dashed;
         const a = pos.get(n.key), b = pos.get(other.key);
-        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-        const bend = 0.18;
-        const cx = mx - (b.y - a.y) * bend, cy = my + (b.x - a.x) * bend;
-        const d = `M${a.x},${a.y} Q${cx},${cy} ${b.x},${b.y}`;
+        // Curve outward (away from the map center) so connection lines stay clear of inner rings.
+        const wide = outerCurve(a, b, cPos, { minAngle: 0.78, clearance: 130 });
+        let cx, cy, d;
+        if (wide?.ctrl) {
+          ({ x: cx, y: cy } = wide.ctrl);
+          d = wide.d;
+        } else {
+          const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+          const nx = -(b.y - a.y), ny = b.x - a.x;
+          const outDot = nx * (mx - cPos.x) + ny * (my - cPos.y);
+          const sign = outDot >= 0 ? 1 : -1;
+          const bend = 0.18 * sign;
+          cx = mx + nx * bend;
+          cy = my + ny * bend;
+          d = `M${a.x},${a.y} Q${Math.round(cx * 10) / 10},${Math.round(cy * 10) / 10} ${b.x},${b.y}`;
+        }
         const path = svg('path', { class: `mm-link mm-link-${c.style}${style.dots ? ' dots' : ''}`, d });
         if (style.dash) path.setAttribute('stroke-dasharray', style.dash);
         lines.append(path);
@@ -340,15 +390,17 @@ export function mapScreen(ctx, key, addRow = null) {
         type: 'button', class: 'seg-btn', 'aria-pressed': String(mapGroup === 'sections'),
         onclick: () => { if (mapGroup !== 'sections') { ui.prefs.mapGroup = 'sections'; ui.savePrefs(); ui.redraw(); } },
       }, 'By sections')) : null;
+    const zoomControls = h('span', { class: 'mm-tools-right' },
+      tool('Zoom out', null, () => zoomMiddle(1 / 1.25), { text: '−' }),
+      tool('Zoom in', null, () => zoomMiddle(1.25), { text: '+' }),
+      tool('Fit the whole map', 'fit', fit, { text: 'Fit' }),
+      tool(st.full ? 'Leave full screen' : 'Full screen', st.full ? 'close' : 'fullscreen', toggleFull, { text: st.full ? 'Exit' : 'Full screen' }));
     clear(tools,
       tool('Undo', 'undo', undo, { text: 'Undo', disabled: !st.undo.length }),
       tool('Tidy up this map', 'sparkle', tidy, { text: 'Tidy up' }),
       groupSeg,
       h('span', { class: 'mm-tools-gap' }),
-      tool('Zoom out', null, () => zoomMiddle(1 / 1.25), { text: '−' }),
-      tool('Zoom in', null, () => zoomMiddle(1.25), { text: '+' }),
-      tool('Fit the whole map', 'fit', fit, { text: 'Fit' }),
-      tool(st.full ? 'Leave full screen' : 'Full screen', st.full ? 'close' : 'fullscreen', toggleFull, { text: st.full ? 'Exit' : 'Full screen' }));
+      zoomControls);
     if (st.pending) {
       const from = world.get(st.pending.key);
       clear(barHost, h('div', { class: 'mm-bar', role: 'status' },

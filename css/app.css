@@ -1529,7 +1529,8 @@ h3.id-shead { font-size: var(--fs-body); }
 
 .mm { display: grid; gap: 8px; }
 .mm-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.mm-tools-gap { flex: 1; }
+.mm-tools-gap { flex: 1; min-width: 4px; }
+.mm-tools-right { display: inline-flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
 .mm-tool-icon:not(:has(span)) { width: 36px; padding: 0; justify-content: center; }
 .mm-tool span { font-weight: 700; }
 .mm-view {
@@ -1545,7 +1546,7 @@ h3.id-shead { font-size: var(--fs-body); }
 .mm-view.is-picking { cursor: crosshair; box-shadow: inset 0 0 0 2px var(--accent); }
 .mm-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }   /* no will-change: text stays sharp when zoomed */
 .mm-lines { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
-.mm-line { stroke: var(--line-strong); stroke-width: 2.5; stroke-linecap: round; }
+.mm-line { fill: none; stroke: var(--line-strong); stroke-width: 2.5; stroke-linecap: round; }
 .mm-link { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: butt; opacity: 0.9; }
 .mm-link.dots { stroke-width: 3.5; stroke-linecap: round; }
 .mm-arrow-head { fill: var(--accent); stroke: var(--accent); stroke-width: 1.5; stroke-linejoin: round; }
@@ -1675,6 +1676,9 @@ body.mm-full .mm-view { flex: 1; min-height: 0; height: auto; }
   .mm-tool-icon span { display: none; }                  /* icons only on phones: one row */
   .mm-tool-icon { width: 40px; padding: 0; justify-content: center; }
   .mm-tools { gap: 4px; }
+  .mm-tools-right { gap: 4px; }
+  .mm-group-seg { order: 10; flex: 1 0 100%; display: flex; }
+  .mm-group-seg .seg-btn { flex: 1; justify-content: center; }
 }
 
 /* ---------- Drawings (part 2d): gallery, editor, colours ---------- */

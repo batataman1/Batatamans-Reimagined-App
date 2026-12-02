@@ -1,7 +1,7 @@
 // App-wide settings. Nothing secret belongs here: this file is public on GitHub Pages.
 
 export const APP_NAME = "Batataman's Reimagined";
-export const APP_VERSION = '0.16.0 (fast parallel sync + device-only Tidy up)';
+export const APP_VERSION = '0.17.0 (phone mind map toolbar fix + crossing-aware Tidy up & outer-arc lines)';
 
 // Pre-filled in the Connect to GitHub form. The token is never stored in code.
 export const DEFAULT_OWNER = 'batataman1';
