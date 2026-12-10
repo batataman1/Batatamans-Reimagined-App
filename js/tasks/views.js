@@ -18,7 +18,7 @@ import { topNav } from '../wiki/parts.js';
 import { nameFor } from '../wiki/text.js';
 import { orderBetween } from '../wiki/custom.js';
 import { crossTabClick } from '../ui/nav.js';
-import { TYPES, PRIORITIES, STATUSES, DIFFICULTIES, DIFFICULTY_HINTS, byPriority, byDifficulty, byDone, filterTasks, updateTask, createTask, newFolderId } from './model.js';
+import { TYPES, PRIORITIES, STATUSES, DIFFICULTIES, DIFFICULTY_HINTS, typeIcon, byPriority, byDifficulty, byDone, filterTasks, updateTask, createTask, newFolderId } from './model.js';
 import { taskEditorView } from './editor.js';
 import { removeTaskAndFiles, confirmDeleteTask, folderSelect } from './actions.js';
 
@@ -92,10 +92,12 @@ function difficultyPill(t) {
 
 function tags(t, { showStatus = true } = {}) {
   const d = t.data;
+  const isSummary = d.type === 'summary';
   return [
     d.type === 'bug' ? h('span', { class: 'tag tag-bug' }, icon('bug', { size: 12 }), 'Bug') : null,
+    isSummary ? h('span', { class: 'tag tag-summary' }, icon('summary', { size: 12 }), 'Summarization') : null,
     priorityPill(t),
-    difficultyPill(t),
+    (!isSummary || d.difficulty) ? difficultyPill(t) : null,
     showStatus && d.status === 'doing' ? h('span', { class: 'tag tag-doing', text: 'In progress' }) : null,
     t.dirty ? h('span', { class: 'tag tag-dirty', text: 'Not pushed' }) : null,
   ];
@@ -170,7 +172,7 @@ function taskItem(t, model, wiki, ui, key) {
   const where = folderLine(t, model, key);
   const links = linkNames(t, wiki);
   const ideas = ideaNames(t, ui);
-  return h('li', { class: `tk-item tk-pri-${t.data.priority} tk-${t.data.status}`, dataset: { task: t.id } },
+  return h('li', { class: `tk-item tk-type-${t.data.type} tk-pri-${t.data.priority} tk-${t.data.status}`, dataset: { task: t.id } },
     tick(t),
     h('div', { class: 'tk-row' },
       h('span', { class: 'tk-row-head' }, h('a', { class: 'tk-title tk-open', href: `#/tasks/t/${t.id}`, text: t.data.title || '(no title)' }), tags(t)),
@@ -185,7 +187,7 @@ function taskItem(t, model, wiki, ui, key) {
 export function linkedTaskItem(t) {
   const a = h('a', { class: 'tk-title tk-open', href: `#/tasks/t/${t.id}`, text: t.data.title || '(no title)' });
   a.addEventListener('click', crossTabClick);
-  return h('li', { class: `tk-item tk-pri-${t.data.priority} tk-${t.data.status}`, dataset: { task: t.id } }, tick(t),
+  return h('li', { class: `tk-item tk-type-${t.data.type} tk-pri-${t.data.priority} tk-${t.data.status}`, dataset: { task: t.id } }, tick(t),
     h('div', { class: 'tk-row' }, h('span', { class: 'tk-row-head' }, a, tags(t))));
 }
 
@@ -386,15 +388,19 @@ function homeView(el, model, wiki, ui, key) {
   const typeBtn = type => h('button', {
     type: 'button', class: 'seg-btn', 'aria-pressed': String(prefs.quickType === type),
     onclick: () => { prefs.quickType = type; ui.savePrefs(); drawAdd(); },
-  }, type === 'bug' ? icon('bug', { size: 14 }) : icon('tasks', { size: 14 }), TYPES[type]);
+  }, icon(typeIcon(type), { size: 14 }), TYPES[type]);
   const addInput = h('input', {
     class: 'input tk-add-input', type: 'text', autocomplete: 'off', enterkeyhint: 'done', maxLength: 200,
     'aria-label': 'New task title', dataset: { focusKey: 'task-add' },
   });
   const typeHost = h('div', { class: 'seg', role: 'group', 'aria-label': 'Kind of the new item' });
   const drawAdd = () => {
-    clear(typeHost, typeBtn('task'), typeBtn('bug'));
-    addInput.placeholder = prefs.quickType === 'bug' ? 'Add a bug, then press Enter' : 'Add a task, then press Enter';
+    clear(typeHost, typeBtn('task'), typeBtn('bug'), typeBtn('summary'));
+    addInput.placeholder = prefs.quickType === 'bug'
+      ? 'Add a bug, then press Enter'
+      : prefs.quickType === 'summary'
+        ? 'Add a summarization, then press Enter'
+        : 'Add a task, then press Enter';
   };
   drawAdd();
   async function add() {
@@ -426,7 +432,8 @@ function homeView(el, model, wiki, ui, key) {
     h('div', { class: 'fchips', role: 'group', 'aria-label': 'Show' },
       chip('All', prefs.type === 'all', () => setType('all')),
       chip('Tasks', prefs.type === 'task', () => setType('task')),
-      chip('Bugs', prefs.type === 'bug', () => setType('bug'))),
+      chip('Bugs', prefs.type === 'bug', () => setType('bug')),
+      chip('Summarizations', prefs.type === 'summary', () => setType('summary'))),
     h('div', { class: 'fchips', role: 'group', 'aria-label': 'Priority' },
       Object.entries(PRIORITIES).map(([p, label]) => chip(label, prefs.priorities.includes(p), () => togglePri(p), `fchip-pri fchip-${p}`))),
     h('div', { class: 'tk-sort' }, h('span', { class: 'muted small', text: 'Sort:' }),
@@ -482,16 +489,20 @@ function homeView(el, model, wiki, ui, key) {
 
 function list(tasks, model, wiki, ui, key) {
   const order = ui.prefs.sort === 'difficulty' ? byDifficulty : byPriority;
-  const doing = tasks.filter(t => t.data.status === 'doing').sort(order);
-  const todo = tasks.filter(t => t.data.status === 'todo').sort(order);
-  const done = tasks.filter(t => t.data.status === 'done').sort(byDone);
+  const summaries = tasks.filter(t => t.data.type === 'summary' && t.data.status !== 'done').sort(order);
+  const rest = tasks.filter(t => t.data.type !== 'summary' || t.data.status === 'done');
+  const doing = rest.filter(t => t.data.status === 'doing').sort(order);
+  const todo = rest.filter(t => t.data.status === 'todo').sort(order);
+  const done = rest.filter(t => t.data.status === 'done').sort(byDone);
   const ul = items => h('ul', { class: 'tk-list' }, items.map(t => taskItem(t, model, wiki, ui, key)));
   const doneBox = h('details', { class: 'tk-donebox', open: !!ui.doneOpen }, h('summary', { text: `Done (${done.length})` }), ul(done));
   doneBox.addEventListener('toggle', () => { ui.doneOpen = doneBox.open; });
+  const showTodo = ui.prefs.type !== 'summary' && (todo.length || !summaries.length);
   return [
+    summaries.length ? h('section', { class: 'tk-section tk-section-summary' }, h('h2', { text: `Summarizations (${summaries.length})` }), ul(summaries)) : null,
     doing.length ? h('section', { class: 'tk-section' }, h('h2', { text: `In progress (${doing.length})` }), ul(doing)) : null,
-    h('section', { class: 'tk-section' }, h('h2', { text: `To do (${todo.length})` }),
-      todo.length ? ul(todo) : h('p', { class: 'muted small', text: 'Nothing to do here.' })),
+    showTodo ? h('section', { class: 'tk-section' }, h('h2', { text: `To do (${todo.length})` }),
+      todo.length ? ul(todo) : h('p', { class: 'muted small', text: 'Nothing to do here.' })) : null,
     done.length ? doneBox : null,
   ];
 }
@@ -516,7 +527,7 @@ function card(t, model, wiki, ui, key) {
   const where = folderLine(t, model, key);
   const links = linkNames(t, wiki);
   const ideas = ideaNames(t, ui);
-  const el = h('article', { class: `tb-card tk-pri-${t.data.priority}`, dataset: { task: t.id } },
+  const el = h('article', { class: `tb-card tk-type-${t.data.type} tk-pri-${t.data.priority}`, dataset: { task: t.id } },
     handle,
     h('div', { class: 'tb-body' },
       h('a', { class: 'tk-title tk-open', href: `#/tasks/t/${t.id}`, text: t.data.title || '(no title)' }),

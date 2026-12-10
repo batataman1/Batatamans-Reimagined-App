@@ -1178,6 +1178,10 @@ dialog.modal-icons { width: min(560px, calc(100vw - 24px)); }
 .tk-where, .tk-links { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
 .tk-list.compact .tk-row { padding-top: 7px; padding-bottom: 7px; padding-right: 10px; }
 .tag-bug { display: inline-flex; align-items: center; gap: 4px; background: color-mix(in srgb, var(--danger) 22%, var(--panel)); }
+.tag-summary { display: inline-flex; align-items: center; gap: 4px; background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); color: var(--text); }
+.tag-summary .icon { color: var(--accent); }
+.tk-item.tk-type-summary, .tb-card.tk-type-summary { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--sunken)); }
+.tk-section-summary > h2 { color: var(--accent); }
 .tag-pri { background: color-mix(in srgb, var(--pri-x) 26%, var(--panel)); }
 .tag-pri-critical { --pri-x: var(--pri-critical); }
 .tag-pri-high { --pri-x: var(--pri-high); }
@@ -1368,7 +1372,8 @@ dialog.modal-icons { width: min(560px, calc(100vw - 24px)); }
   .tk-fhandle { opacity: 0.8; }
   .tk-flink { min-height: 42px; }
   .tk-head .head-action { margin-left: auto; }
-  .tk-add .seg { order: 2; }
+  .tk-add .seg { order: 2; max-width: 100%; }
+  .tk-add .seg .seg-btn { padding: 0 9px; gap: 4px; }
   .tk-add-input { order: 1; flex-basis: 100%; }
   .tk-add-btn { order: 3; margin-left: auto; }
   .tk-search { width: 100%; }
@@ -1380,6 +1385,7 @@ dialog.modal-icons { width: min(560px, calc(100vw - 24px)); }
   .tb-col { scroll-snap-align: start; }
   .tk-basics { grid-template-columns: 1fr 1fr; }
   .tk-basics > .field:first-child { grid-column: 1 / -1; }
+  .tk-basics .seg { flex-wrap: wrap; }
   .cz-check-hint { margin-left: 0; }
   /* While typing in the editor, the bottom tabs step aside to leave room above the keyboard. */
   body:has(#view .rt:focus, #view .ed-name:focus) .tabs { display: none; }

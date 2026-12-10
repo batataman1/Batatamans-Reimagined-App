@@ -14,7 +14,7 @@ import { pageItems } from '../wiki/richtext.js';
 import { openPopup, currentPopup, closePopup } from '../wiki/popup.js';
 import { blockEditor } from '../wiki/blocks.js';
 import { saveImage, filesOfPage } from '../wiki/images.js';
-import { TYPES, PRIORITIES, STATUSES, DIFFICULTIES, DIFFICULTY_HINTS } from './model.js';
+import { TYPES, PRIORITIES, STATUSES, DIFFICULTIES, DIFFICULTY_HINTS, typeIcon } from './model.js';
 import { folderSelect, confirmDeleteTask, removeTaskAndFiles } from './actions.js';
 
 const APP_TITLE = "Batataman's Reimagined";
@@ -129,12 +129,22 @@ export function taskEditorView(el, model, wiki, ui, id) {
     changed();
   }
 
+  const editLabel = () => (draft.type === 'bug' ? 'Editing bug' : draft.type === 'summary' ? 'Editing summarization' : 'Editing task');
+  let barTitleEl = null;
+  let titleInputEl = null;
+
   function basics() {
-    const typeHost = h('div', { class: 'seg', role: 'group', 'aria-label': 'Task or bug' });
-    const drawType = () => clear(typeHost, Object.entries(TYPES).map(([v, label]) => h('button', {
-      type: 'button', class: 'seg-btn', 'aria-pressed': String(draft.type === v),
-      onclick: () => { draft.type = v; changed(); drawType(); },
-    }, icon(v === 'bug' ? 'bug' : 'tasks', { size: 14 }), label)));
+    const typeHost = h('div', { class: 'seg', role: 'group', 'aria-label': 'Kind' });
+    const drawType = () => {
+      clear(typeHost, Object.entries(TYPES).map(([v, label]) => h('button', {
+        type: 'button', class: 'seg-btn', 'aria-pressed': String(draft.type === v),
+        onclick: () => {
+          draft.type = v; changed(); drawType();
+          if (barTitleEl) barTitleEl.textContent = editLabel();
+          if (titleInputEl) titleInputEl.placeholder = draft.type === 'summary' ? 'Summarization title' : 'What needs doing?';
+        },
+      }, icon(typeIcon(v), { size: 14 }), label)));
+    };
     drawType();
     const select = (name, options, value, onChange) => {
       const sel = h('select', { class: 'input', name, 'aria-label': name },
@@ -227,7 +237,7 @@ export function taskEditorView(el, model, wiki, ui, id) {
   const navHost = h('div', { class: 'tk-navhost' });
   function drawNav() {
     const path = draft.folder && model.folder(draft.folder) ? model.path(draft.folder) : [];
-    clear(navHost, topNav(ui, back(), { href: '#/tasks', label: 'Tasks & Bugs' }, ...path.map(f => ({ href: `#/tasks/f/${f.id}`, label: f.name })), { label: draft.title.trim() || 'Task' }));
+    clear(navHost, topNav(ui, back(), { href: '#/tasks', label: 'Tasks & Bugs' }, ...path.map(f => ({ href: `#/tasks/f/${f.id}`, label: f.name })), { label: draft.title.trim() || TYPES[draft.type] || 'Task' }));
   }
 
   function render() {
@@ -236,15 +246,16 @@ export function taskEditorView(el, model, wiki, ui, id) {
       fileInput,
       navHost,
       h('div', { class: 'ed-bar' },
-        h('span', { class: 'ed-bar-title' }, icon('edit', { size: 18 }), h('span', { text: draft.type === 'bug' ? 'Editing bug' : 'Editing task' })),
+        h('span', { class: 'ed-bar-title' }, icon('edit', { size: 18 }), (barTitleEl = h('span', { text: editLabel() }))),
         status,
         h('span', { class: 'ed-bar-actions' },
           h('button', { type: 'button', class: 'btn btn-quiet btn-small', onclick: undoAll }, 'Undo all changes'),
           h('button', { type: 'button', class: 'btn btn-primary', onclick: done }, 'Done'))),
-      h('input', {
-        class: 'input ed-name', name: 'title', value: draft.title || '', placeholder: 'What needs doing?', 'aria-label': 'Title', maxLength: 200,
+      (titleInputEl = h('input', {
+        class: 'input ed-name', name: 'title', value: draft.title || '',
+        placeholder: draft.type === 'summary' ? 'Summarization title' : 'What needs doing?', 'aria-label': 'Title', maxLength: 200,
         oninput: e => { draft.title = e.target.value; changed(); drawNav(); },
-      }),
+      })),
       section('Basics', basics()),
       section('Links', linksEditor()),
       section('Description',

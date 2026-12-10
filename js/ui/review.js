@@ -58,7 +58,7 @@ const kindText = e => {
   if (e.main.row.collection === 'drawings') return e.main.row.data?.kind === 'reference' ? 'Reference picture' : 'Drawing';
   if (e.main.row.collection === 'stamps') return 'Stamp';
   const what = e.main.kind === 'file' ? (e.main.row.path?.startsWith('drawings/') ? 'Drawing picture' : e.main.row.path?.startsWith('stamps/') ? 'Stamp picture' : 'Picture')
-    : e.main.row.collection === 'tasks' && e.main.row.data?.type === 'bug' ? 'Bug'
+    : e.main.row.collection === 'tasks' ? (TYPES[e.main.row.data?.type] || 'Task')
     : (COLLECTION_NAMES[e.main.row.collection] || humanizeKey(e.main.row.collection));
   return e.files.length ? `${what} + ${plural(e.files.length, 'picture')}` : what;
 };

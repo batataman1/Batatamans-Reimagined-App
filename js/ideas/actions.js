@@ -9,7 +9,7 @@ import { goCrossTab } from '../ui/nav.js';
 import { filesOfPage, isFileOfPage } from '../wiki/images.js';
 import { nameFor } from '../wiki/text.js';
 import { getWiki } from '../wiki/model.js';
-import { TYPES, PRIORITIES, DIFFICULTIES, DIFFICULTY_HINTS, getTasks, createTask, newTaskId, updateTask } from '../tasks/model.js';
+import { TYPES, PRIORITIES, DIFFICULTIES, DIFFICULTY_HINTS, typeIcon, getTasks, createTask, newTaskId, updateTask } from '../tasks/model.js';
 import { folderSelect } from '../tasks/actions.js';
 import { nameDialog } from '../tasks/views.js';
 import { createIdea, updateIdea, orderKey } from './model.js';
@@ -185,7 +185,7 @@ export async function makeTaskDialog(idea) {
   const [tasks, wiki] = await Promise.all([getTasks(), getWiki()]);
   const d = idea.data;
   const title = h('input', { class: 'input', name: 'title', autocomplete: 'off', maxLength: 200, value: d.title || '' });
-  const type = h('select', { class: 'input', name: 'type', 'aria-label': 'Task or bug' },
+  const type = h('select', { class: 'input', name: 'type', 'aria-label': 'Kind' },
     Object.entries(TYPES).map(([v, label]) => h('option', { value: v, text: label })));
   const priority = h('select', { class: 'input', name: 'priority', 'aria-label': 'Priority' },
     Object.entries(PRIORITIES).map(([v, label]) => h('option', { value: v, text: label })));
@@ -223,7 +223,7 @@ export async function makeTaskDialog(idea) {
     title: 'Make a task from this idea',
     body: h('div', { class: 'connect-form' },
       field('Title', title),
-      h('div', { class: 'field-grid' }, field('Task or bug', type), field('Priority', priority)),
+      h('div', { class: 'field-grid' }, field('Kind', type), field('Priority', priority)),
       field('Difficulty', difficulty),
       field('Folder', folder),
       hasNote ? h('label', { class: 'ed-check' }, copyNote, h('span', { text: "Copy the idea's note into the task's description" })) : null,
@@ -262,7 +262,7 @@ export async function linkTaskDialog(idea) {
             m.close('linked');
             toast(`Linked “${t.data.title}” to this idea.`, { kind: 'ok' });
           },
-        }, icon(t.data.type === 'bug' ? 'bug' : 'tasks', { size: 14 }), h('span', { class: 'id-pick-name', text: t.data.title || '(no title)' }),
+        }, icon(typeIcon(t.data.type), { size: 14 }), h('span', { class: 'id-pick-name', text: t.data.title || '(no title)' }),
           t.data.status === 'done' ? h('span', { class: 'muted small', text: 'Done' }) : null)))
       : h('li', { class: 'muted small', text: tasks.tasks.size ? 'No task like that.' : 'There are no tasks yet.' }));
   };
