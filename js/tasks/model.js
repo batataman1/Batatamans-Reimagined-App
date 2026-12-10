@@ -2,7 +2,7 @@
 //
 // Collection "tasks", id "t-<random>":
 // {
-//   title, type: "task" | "bug", priority: "critical" | "high" | "normal" | "low",
+//   title, type: "task" | "bug" | "summary", priority: "critical" | "high" | "normal" | "low",
 //   status: "todo" | "doing" | "done",
 //   difficulty: "quick" | "small" | "medium" | "big" (missing = not set yet),
 //   folder: a folder id, or null for "No folder",
@@ -17,7 +17,9 @@ import { store } from '../core/store.js';
 import { isPlainObject, uid } from '../core/util.js';
 import { linkTargets, plainText } from '../wiki/text.js';
 
-export const TYPES = { task: 'Task', bug: 'Bug' };
+export const TYPES = { task: 'Task', bug: 'Bug', summary: 'Summarization' };
+export const TYPE_ICONS = { task: 'tasks', bug: 'bug', summary: 'summary' };
+export const typeIcon = type => TYPE_ICONS[type] || 'tasks';
 export const PRIORITIES = { critical: 'Critical', high: 'High', normal: 'Normal', low: 'Low' };
 export const STATUSES = { todo: 'To do', doing: 'In progress', done: 'Done' };
 /** How much work a task is, easiest first. */
@@ -145,7 +147,7 @@ async function build() {
 
 const fold = s => String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
-/** Keep the tasks that match the filters: { type: 'all'|'task'|'bug', priorities: [...], query }. */
+/** Keep the tasks that match the filters: { type: 'all'|'task'|'bug'|'summary', priorities: [...], query }. */
 export function filterTasks(list, model, wiki, { type = 'all', priorities = [], query = '' } = {}) {
   const words = fold(query).split(/\s+/).filter(Boolean);
   return list.filter(t => {

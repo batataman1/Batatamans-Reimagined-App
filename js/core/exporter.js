@@ -8,7 +8,7 @@ import { getIdeas, LINE_STYLES } from '../ideas/model.js';
 import { getWiki } from '../wiki/model.js';
 import { plainText } from '../wiki/text.js';
 
-const TYPE = { task: 'Task', bug: 'Bug' };
+const TYPE = { task: 'Task', bug: 'Bug', summary: 'Summarization' };
 const PRIORITY = { critical: 'Critical', high: 'High', normal: 'Normal', low: 'Low' };
 const STATUS = { todo: 'To do', doing: 'In progress', done: 'Done' };
 const DIFFICULTY = { quick: 'Quick', small: 'Small', medium: 'Medium', big: 'Big' };

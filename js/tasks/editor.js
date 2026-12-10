@@ -6,7 +6,7 @@
 import { h, clear } from '../core/util.js';
 import { store } from '../core/store.js';
 import { icon } from '../ui/icons.js';
-import { confirmDialog, errorDialog, toast } from '../ui/dialogs.js';
+import { openModal, confirmDialog, errorDialog, toast } from '../ui/dialogs.js';
 import { crossTabClick } from '../ui/nav.js';
 import { topNav } from '../wiki/parts.js';
 import { pageLink } from '../wiki/text.js';
@@ -14,7 +14,7 @@ import { pageItems } from '../wiki/richtext.js';
 import { openPopup, currentPopup, closePopup } from '../wiki/popup.js';
 import { blockEditor } from '../wiki/blocks.js';
 import { saveImage, filesOfPage } from '../wiki/images.js';
-import { TYPES, PRIORITIES, STATUSES, DIFFICULTIES, DIFFICULTY_HINTS } from './model.js';
+import { TYPES, PRIORITIES, STATUSES, DIFFICULTIES, DIFFICULTY_HINTS, typeIcon, updateTask } from './model.js';
 import { folderSelect, confirmDeleteTask, removeTaskAndFiles } from './actions.js';
 
 const APP_TITLE = "Batataman's Reimagined";
@@ -129,12 +129,22 @@ export function taskEditorView(el, model, wiki, ui, id) {
     changed();
   }
 
+  const editLabel = () => (draft.type === 'bug' ? 'Editing bug' : draft.type === 'summary' ? 'Editing summarization' : 'Editing task');
+  let barTitleEl = null;
+  let titleInputEl = null;
+
   function basics() {
-    const typeHost = h('div', { class: 'seg', role: 'group', 'aria-label': 'Task or bug' });
-    const drawType = () => clear(typeHost, Object.entries(TYPES).map(([v, label]) => h('button', {
-      type: 'button', class: 'seg-btn', 'aria-pressed': String(draft.type === v),
-      onclick: () => { draft.type = v; changed(); drawType(); },
-    }, icon(v === 'bug' ? 'bug' : 'tasks', { size: 14 }), label)));
+    const typeHost = h('div', { class: 'seg', role: 'group', 'aria-label': 'Kind' });
+    const drawType = () => {
+      clear(typeHost, Object.entries(TYPES).map(([v, label]) => h('button', {
+        type: 'button', class: 'seg-btn', 'aria-pressed': String(draft.type === v),
+        onclick: () => {
+          draft.type = v; changed(); drawType();
+          if (barTitleEl) barTitleEl.textContent = editLabel();
+          if (titleInputEl) titleInputEl.placeholder = draft.type === 'summary' ? 'Summarization title' : 'What needs doing?';
+        },
+      }, icon(typeIcon(v), { size: 14 }), label)));
+    };
     drawType();
     const select = (name, options, value, onChange) => {
       const sel = h('select', { class: 'input', name, 'aria-label': name },
@@ -227,7 +237,7 @@ export function taskEditorView(el, model, wiki, ui, id) {
   const navHost = h('div', { class: 'tk-navhost' });
   function drawNav() {
     const path = draft.folder && model.folder(draft.folder) ? model.path(draft.folder) : [];
-    clear(navHost, topNav(ui, back(), { href: '#/tasks', label: 'Tasks & Bugs' }, ...path.map(f => ({ href: `#/tasks/f/${f.id}`, label: f.name })), { label: draft.title.trim() || 'Task' }));
+    clear(navHost, topNav(ui, back(), { href: '#/tasks', label: 'Tasks & Bugs' }, ...path.map(f => ({ href: `#/tasks/f/${f.id}`, label: f.name })), { label: draft.title.trim() || TYPES[draft.type] || 'Task' }));
   }
 
   function render() {
@@ -236,21 +246,78 @@ export function taskEditorView(el, model, wiki, ui, id) {
       fileInput,
       navHost,
       h('div', { class: 'ed-bar' },
-        h('span', { class: 'ed-bar-title' }, icon('edit', { size: 18 }), h('span', { text: draft.type === 'bug' ? 'Editing bug' : 'Editing task' })),
+        h('span', { class: 'ed-bar-title' }, icon('edit', { size: 18 }), (barTitleEl = h('span', { text: editLabel() }))),
         status,
         h('span', { class: 'ed-bar-actions' },
           h('button', { type: 'button', class: 'btn btn-quiet btn-small', onclick: undoAll }, 'Undo all changes'),
           h('button', { type: 'button', class: 'btn btn-primary', onclick: done }, 'Done'))),
-      h('input', {
-        class: 'input ed-name', name: 'title', value: draft.title || '', placeholder: 'What needs doing?', 'aria-label': 'Title', maxLength: 200,
+      (titleInputEl = h('input', {
+        class: 'input ed-name', name: 'title', value: draft.title || '',
+        placeholder: draft.type === 'summary' ? 'Summarization title' : 'What needs doing?', 'aria-label': 'Title', maxLength: 200,
         oninput: e => { draft.title = e.target.value; changed(); drawNav(); },
-      }),
+      })),
       section('Basics', basics()),
       section('Links', linksEditor()),
       section('Description',
-        h('p', { class: 'muted small ed-hint', text: 'Type / for blocks, [] for a checkbox, [[ to link a wiki page. Paste a screenshot to add it.' }),
+        h('p', {
+          class: 'muted small ed-hint',
+          text: draft.type === 'summary'
+            ? 'Ticking a synced checkbox updates that task in Tasks & Bugs too (and vice versa). Type /task to add a synced task, or / for blocks.'
+            : 'Type / for blocks, [] for a checkbox, /task for a synced task, [[ to link a wiki page. Paste a screenshot to add it.',
+        }),
         blockEditor({
-          blocks: draft.body, wiki, chooseImage, saveImage: addImageFile,
+          blocks: draft.body, wiki, tasks: model, chooseImage, saveImage: addImageFile,
+          onToggleLinkedTask: (linkedId, nextStatus) => {
+            status.textContent = 'Saving…';
+            saving = saving
+              .then(() => updateTask(linkedId, { status: nextStatus }))
+              .then(() => { if (!pending) status.textContent = 'Saved on this device'; })
+              .catch(err => { status.textContent = 'Not saved'; errorDialog(err, "The linked task couldn't be updated"); });
+            return saving;
+          },
+          pickTask: onPick => {
+            const input = h('input', {
+              class: 'input', type: 'search', name: 'task', autocomplete: 'off',
+              placeholder: 'Type part of a task title or folder', 'aria-label': 'Find a task',
+            });
+            const results = h('ul', { class: 'id-pick-list' });
+            let m = null;
+            const draw = () => {
+              const words = fold(input.value).split(/\s+/).filter(Boolean);
+              const found = [...model.tasks.values()]
+                .filter(t => t.id !== id && t.data.type !== 'summary')
+                .filter(t => {
+                  if (!words.length) return true;
+                  const f = model.folderOf(t);
+                  const hay = fold(`${t.data.title} ${f ? model.path(f).map(x => x.name).join(' ') : ''}`);
+                  return words.every(w => hay.includes(w));
+                })
+                .sort((a, b) => (a.data.status === 'done') - (b.data.status === 'done') || a.data.title.localeCompare(b.data.title))
+                .slice(0, 12);
+              clear(results, found.length
+                ? found.map(t => {
+                    const f = model.folderOf(t);
+                    const fName = f ? model.folder(f)?.name : '';
+                    return h('li', h('button', {
+                      type: 'button', class: 'id-pick',
+                      onclick: () => { m.close('picked'); onPick(t); },
+                    },
+                    icon(typeIcon(t.data.type), { size: 14 }),
+                    h('span', { class: 'id-pick-name', text: t.data.title || '(no title)' }),
+                    fName ? h('span', { class: 'muted small', text: fName }) : null,
+                    t.data.status === 'done' ? h('span', { class: 'muted small', text: 'Done' }) : null));
+                  })
+                : h('li', { class: 'muted small', text: 'No matching task.' }));
+            };
+            input.addEventListener('input', draw);
+            draw();
+            m = openModal({
+              title: 'Link a synced task',
+              body: [h('p', { class: 'muted small', text: 'Completing the task here or in Tasks & Bugs stays in sync both ways.' }), input, results],
+              actions: [{ id: 'cancel', label: 'Cancel', kind: 'quiet' }],
+              onOpen: () => input.focus(),
+            });
+          },
           onChange: b => { draft.body = b; changed(); },
         })),
       h('section', { class: 'ed-section ed-danger' },
@@ -264,6 +331,7 @@ export function taskEditorView(el, model, wiki, ui, id) {
     window.removeEventListener('pagehide', flush);
     closePopup();
     if (!deleted) await flush();
+    await saving;
     await tidyFiles();
   };
 }

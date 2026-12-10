@@ -17,9 +17,9 @@ function loadPrefs() {
   const p = { view: 'list', type: 'all', priorities: [], quickType: 'task', sort: 'priority' };
   try { Object.assign(p, JSON.parse(localStorage.getItem(PREFS) || '{}')); } catch { /* ignore */ }
   if (!['list', 'board'].includes(p.view)) p.view = 'list';
-  if (!['all', 'task', 'bug'].includes(p.type)) p.type = 'all';
+  if (!['all', 'task', 'bug', 'summary'].includes(p.type)) p.type = 'all';
   if (!Array.isArray(p.priorities)) p.priorities = [];
-  if (!['task', 'bug'].includes(p.quickType)) p.quickType = 'task';
+  if (!['task', 'bug', 'summary'].includes(p.quickType)) p.quickType = 'task';
   if (!['priority', 'difficulty'].includes(p.sort)) p.sort = 'priority';
   return p;
 }

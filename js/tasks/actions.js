@@ -39,7 +39,7 @@ export async function removeTaskAndFiles(id, data) {
 export async function newTaskDialog({ pageId, pageName }) {
   const model = await getTasks();
   const title = h('input', { class: 'input', name: 'title', autocomplete: 'off', maxLength: 200, placeholder: `For example: Add a loot table for ${pageName}` });
-  const type = h('select', { class: 'input', name: 'type', 'aria-label': 'Task or bug' },
+  const type = h('select', { class: 'input', name: 'type', 'aria-label': 'Kind' },
     Object.entries(TYPES).map(([v, label]) => h('option', { value: v, text: label })));
   const priority = h('select', { class: 'input', name: 'priority', 'aria-label': 'Priority' },
     Object.entries(PRIORITIES).map(([v, label]) => h('option', { value: v, text: label })));
@@ -63,7 +63,7 @@ export async function newTaskDialog({ pageId, pageName }) {
     title: `New task for ${pageName}`,
     body: h('div', { class: 'connect-form' },
       field('Title', title),
-      h('div', { class: 'field-grid' }, field('Task or bug', type), field('Priority', priority)),
+      h('div', { class: 'field-grid' }, field('Kind', type), field('Priority', priority)),
       field('Difficulty', difficulty),
       field('Folder', folder),
       h('p', { class: 'muted small' }, icon('book', { size: 12 }), ` Linked to ${pageName}. Open it in Tasks & Bugs to add a description.`),
