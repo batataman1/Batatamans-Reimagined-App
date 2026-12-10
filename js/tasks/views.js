@@ -90,12 +90,25 @@ function difficultyPill(t) {
   return btn;
 }
 
-function tags(t, { showStatus = true } = {}) {
+function summaryProgress(t, model) {
+  if (t.data.type !== 'summary' || !model || !Array.isArray(t.data.body)) return null;
+  const todos = t.data.body.filter(b => b?.type === 'todo');
+  if (!todos.length) return null;
+  let done = 0;
+  for (const b of todos) {
+    const linked = b.task ? model.get(b.task) : null;
+    if (linked ? linked.data.status === 'done' : !!b.checked) done++;
+  }
+  return h('span', { class: `tag tag-progress${done === todos.length ? ' is-done' : ''}`, text: `${done}/${todos.length} done` });
+}
+
+function tags(t, { showStatus = true, model = null } = {}) {
   const d = t.data;
   const isSummary = d.type === 'summary';
   return [
     d.type === 'bug' ? h('span', { class: 'tag tag-bug' }, icon('bug', { size: 12 }), 'Bug') : null,
     isSummary ? h('span', { class: 'tag tag-summary' }, icon('summary', { size: 12 }), 'Summarization') : null,
+    isSummary ? summaryProgress(t, model) : null,
     priorityPill(t),
     (!isSummary || d.difficulty) ? difficultyPill(t) : null,
     showStatus && d.status === 'doing' ? h('span', { class: 'tag tag-doing', text: 'In progress' }) : null,
@@ -175,7 +188,7 @@ function taskItem(t, model, wiki, ui, key) {
   return h('li', { class: `tk-item tk-type-${t.data.type} tk-pri-${t.data.priority} tk-${t.data.status}`, dataset: { task: t.id } },
     tick(t),
     h('div', { class: 'tk-row' },
-      h('span', { class: 'tk-row-head' }, h('a', { class: 'tk-title tk-open', href: `#/tasks/t/${t.id}`, text: t.data.title || '(no title)' }), tags(t)),
+      h('span', { class: 'tk-row-head' }, h('a', { class: 'tk-title tk-open', href: `#/tasks/t/${t.id}`, text: t.data.title || '(no title)' }), tags(t, { model })),
       where || links || ideas ? h('span', { class: 'tk-row-sub' },
         where ? h('span', { class: 'tk-where' }, icon('tasks', { size: 12 }), where) : null,
         links ? h('span', { class: 'tk-links' }, icon('book', { size: 12 }), links) : null,
@@ -531,7 +544,7 @@ function card(t, model, wiki, ui, key) {
     handle,
     h('div', { class: 'tb-body' },
       h('a', { class: 'tk-title tk-open', href: `#/tasks/t/${t.id}`, text: t.data.title || '(no title)' }),
-      h('span', { class: 'tb-tags' }, tags(t, { showStatus: false })),
+      h('span', { class: 'tb-tags' }, tags(t, { showStatus: false, model })),
       where ? h('span', { class: 'tk-where small' }, icon('tasks', { size: 12 }), where) : null,
       links ? h('span', { class: 'tk-links small' }, icon('book', { size: 12 }), links) : null,
       ideas ? h('span', { class: 'tk-links tk-ideas small' }, icon('idea', { size: 12 }), ideas) : null),

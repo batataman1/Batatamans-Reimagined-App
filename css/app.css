@@ -913,6 +913,15 @@ label.b-todo { cursor: pointer; }
 .blk-prefix { flex: none; min-width: 18px; padding-top: 3px; color: var(--muted); text-align: right; }
 .blk-check { flex: none; width: 17px; height: 17px; margin-top: 7px; accent-color: var(--accent); }
 .blk.done .rt { color: var(--muted); text-decoration: line-through; }
+.blk-task-link {
+  flex: none; align-self: center; display: inline-flex; align-items: center; gap: 3px;
+  padding: 2px 8px; border: 1px solid var(--line-strong); border-radius: 999px;
+  background: var(--sunken); color: var(--muted); font-size: 12px; font-weight: 600;
+  text-decoration: none; white-space: nowrap;
+}
+.blk-task-link:hover { border-color: var(--accent); color: var(--text); background: var(--accent-soft); }
+.blk-task-doing { flex: none; align-self: center; font-size: 11px; }
+.blk-task-missing { flex: none; align-self: center; font-size: 12px; color: var(--muted); font-style: italic; }
 .blk-hr { flex: 1; border: 0; border-top: 1px solid var(--line-strong); margin: 14px 4px; }
 .blk-figure { flex: 1; margin: 4px 0; display: grid; gap: 2px; }
 .blk-figure .pic { justify-self: start; width: fit-content; max-width: 100%; min-height: 60px; background: transparent; }
@@ -1182,6 +1191,8 @@ dialog.modal-icons { width: min(560px, calc(100vw - 24px)); }
 .tag-summary .icon { color: var(--accent); }
 .tk-item.tk-type-summary, .tb-card.tk-type-summary { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--sunken)); }
 .tk-section-summary > h2 { color: var(--accent); }
+.tag-progress { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--muted); font-variant-numeric: tabular-nums; }
+.tag-progress.is-done { box-shadow: inset 0 0 0 1px var(--ok); color: var(--ok); }
 .tag-pri { background: color-mix(in srgb, var(--pri-x) 26%, var(--panel)); }
 .tag-pri-critical { --pri-x: var(--pri-critical); }
 .tag-pri-high { --pri-x: var(--pri-high); }

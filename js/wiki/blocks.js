@@ -56,7 +56,7 @@ const SHORTCUTS = [
  * chooseImage(): asks for a picture, resolves with its file path (or null).
  * saveImage(file): saves a pasted picture, resolves with its file path.
  */
-export function blockEditor({ blocks, wiki, onChange, chooseImage, saveImage }) {
+export function blockEditor({ blocks, wiki, tasks = null, onToggleLinkedTask = null, pickTask = null, onChange, chooseImage, saveImage }) {
   const root = h('div', { class: 'blocks' });
   let items = (Array.isArray(blocks) && blocks.length ? blocks : [{ type: 'p', text: '' }])
     .filter(b => b && typeof b === 'object')
@@ -70,7 +70,7 @@ export function blockEditor({ blocks, wiki, onChange, chooseImage, saveImage }) 
       if (it.type === 'divider') return { type: 'divider' };
       if (it.type === 'image') return { type: 'image', src: it.src, ...(it.caption ? { caption: it.caption } : {}) };
       const b = { type: TEXT_TYPES.has(it.type) ? it.type : 'p', text: it.text || '' };
-      if (it.type === 'todo') b.checked = !!it.checked;
+      if (it.type === 'todo') { b.checked = !!it.checked; if (it.task) b.task = it.task; }
       return b;
     });
     // Empty paragraphs at the very end don't count.
@@ -102,13 +102,48 @@ export function blockEditor({ blocks, wiki, onChange, chooseImage, saveImage }) 
       let prefix = null;
       if (item.type === 'bullet') prefix = h('span', { class: 'blk-prefix blk-bullet', 'aria-hidden': 'true', text: '•' });
       if (item.type === 'number') prefix = h('span', { class: 'blk-prefix blk-num', 'aria-hidden': 'true' });
+      let suffix = null;
+      let isDone = !!item.checked;
+      let isLinked = false;
       if (item.type === 'todo') {
+        const linked = item.task && tasks ? tasks.get(item.task) : null;
+        if (linked) {
+          isLinked = true;
+          isDone = linked.data.status === 'done';
+          item.checked = isDone;
+        }
         prefix = h('input', {
-          type: 'checkbox', class: 'blk-check', checked: !!item.checked, 'aria-label': 'Done',
-          onchange: e => { item.checked = e.target.checked; item.el.classList.toggle('done', item.checked); emit(); },
+          type: 'checkbox', class: 'blk-check', checked: isDone, 'aria-label': 'Done',
+          onchange: e => {
+            const next = e.target.checked;
+            item.checked = next;
+            item.el.classList.toggle('done', next);
+            if (linked && onToggleLinkedTask) {
+              const nextStatus = next ? 'done' : 'todo';
+              linked.data.status = nextStatus;
+              item.el.querySelector('.blk-task-doing')?.remove();
+              onToggleLinkedTask(linked.id, nextStatus);
+            } else {
+              emit();
+            }
+          },
         });
+        if (linked) {
+          const f = tasks.folderOf(linked);
+          const fName = f ? tasks.folder(f)?.name : '';
+          suffix = [
+            linked.data.status === 'doing' ? h('span', { class: 'tag tag-doing blk-task-doing', text: 'In progress' }) : null,
+            h('a', {
+              class: 'blk-task-link',
+              href: `#/tasks/t/${encodeURIComponent(linked.id)}`,
+              title: `Open linked task: ${linked.data.title || '(no title)'}`,
+            }, fName || 'Task', ' ↗'),
+          ];
+        } else if (item.task && tasks) {
+          suffix = h('span', { class: 'blk-task-missing', title: 'This linked task was deleted', text: 'deleted' });
+        }
       }
-      body = [prefix, item.input];
+      body = [prefix, item.input, suffix];
     } else if (item.type === 'divider') {
       item.input = null;
       body = h('hr', { class: 'blk-hr' });
@@ -120,7 +155,9 @@ export function blockEditor({ blocks, wiki, onChange, chooseImage, saveImage }) 
       });
       body = h('figure', { class: 'blk-figure' }, fileImage(item.src, item.caption || '', { className: 'body-pic', placeholder: 'Picture missing' }), caption);
     }
-    item.el = h('div', { class: `blk blk-row-${item.type}${item.checked ? ' done' : ''}`, dataset: { key: item.key } },
+    const rowDone = item.type === 'todo' && (item.task && tasks?.get(item.task) ? tasks.get(item.task).data.status === 'done' : !!item.checked);
+    const rowLinked = item.type === 'todo' && !!(item.task && tasks?.get(item.task));
+    item.el = h('div', { class: `blk blk-row-${item.type}${rowDone ? ' done' : ''}${rowLinked ? ' blk-linked-task' : ''}`, dataset: { key: item.key } },
       handle, h('div', { class: 'blk-body' }, body));
     return item.el;
   }
@@ -175,7 +212,7 @@ export function blockEditor({ blocks, wiki, onChange, chooseImage, saveImage }) 
 
   function setType(item, type, { caret = 'start' } = {}) {
     item.type = type;
-    if (type !== 'todo') delete item.checked;
+    if (type !== 'todo') { delete item.checked; delete item.task; }
     const old = item.el;
     old.replaceWith(rowFor(item));
     renumber();
@@ -378,7 +415,10 @@ export function blockEditor({ blocks, wiki, onChange, chooseImage, saveImage }) 
       return;
     }
     const q = m[1].toLowerCase();
-    const entries = MENU.filter(x => !q || x.label.toLowerCase().includes(q) || x.keys.includes(q))
+    const menuList = tasks && pickTask
+      ? [...MENU, { type: 'tasklink', label: 'Synced task checkbox', hint: 'task', keys: 'task link sync checkbox todo' }]
+      : MENU;
+    const entries = menuList.filter(x => !q || x.label.toLowerCase().includes(q) || x.keys.includes(q))
       .map(x => ({ label: x.label, hint: x.hint, onPick: () => applyMenu(item, x, m[1].length + 1) }));
     if (pop?.owner === item.input && pop.kind === 'slash') {
       pop.setItems(entries);
@@ -404,6 +444,26 @@ export function blockEditor({ blocks, wiki, onChange, chooseImage, saveImage }) 
         return;
       case 'image':
         chooseImage?.().then(src => { if (src) insertImage(item, src); });
+        return;
+      case 'tasklink':
+        pickTask?.(chosen => {
+          if (!chosen) return;
+          const done = chosen.data.status === 'done';
+          if (empty) {
+            item.type = 'todo';
+            item.task = chosen.id;
+            item.checked = done;
+            item.text = chosen.data.title || '';
+            item.el.replaceWith(rowFor(item));
+            renumber();
+            emit();
+            placeCaret(item.input, 'end');
+          } else {
+            const it = newItem('todo', { task: chosen.id, checked: done, text: chosen.data.title || '' });
+            insertAt(indexOf(item) + 1, it);
+            placeCaret(it.input, 'end');
+          }
+        });
         return;
       default:
         if (empty) {
@@ -462,6 +522,31 @@ export function blockEditor({ blocks, wiki, onChange, chooseImage, saveImage }) 
   function blockMenu(item, anchor) {
     const i = indexOf(item);
     const entries = [];
+    if (item.type === 'todo' && tasks && pickTask) {
+      const linked = item.task ? tasks.get(item.task) : null;
+      if (linked) {
+        entries.push({ label: 'Open linked task', hint: '↗', onPick: () => { location.hash = `#/tasks/t/${encodeURIComponent(linked.id)}`; } });
+      }
+      entries.push({
+        label: item.task ? 'Change linked task…' : 'Link to a task…',
+        hint: '',
+        onPick: () => pickTask(chosen => {
+          if (!chosen) return;
+          item.task = chosen.id;
+          item.checked = chosen.data.status === 'done';
+          if (!item.text.trim()) item.text = chosen.data.title || '';
+          item.el.replaceWith(rowFor(item));
+          emit();
+        }),
+      });
+      if (item.task) {
+        entries.push({
+          label: 'Unlink from task',
+          hint: '',
+          onPick: () => { delete item.task; item.el.replaceWith(rowFor(item)); emit(); },
+        });
+      }
+    }
     if (TEXT_TYPES.has(item.type)) {
       for (const t of TYPES) {
         if (t.type !== item.type) entries.push({ label: `Turn into ${t.label.toLowerCase()}`, hint: t.hint, onPick: () => setType(item, t.type, { caret: 'end' }) });
