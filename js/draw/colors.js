@@ -12,6 +12,10 @@ import {
   normHex, hexToRgb, rgbToHex, rgbToHsv, hsvToRgb,
   getPalettes, savePalette, createPalette, BUILTIN_PALETTES,
 } from './model.js';
+import {
+  PALETTE_ACCEPT, PALETTE_EXPORT_FORMATS,
+  paletteFileName, exportPaletteBlob, parsePaletteFile,
+} from './paletteio.js';
 
 /* ---------- Colour picker: a shade square, a hue bar and the colour code ---------- */
 
@@ -115,7 +119,7 @@ export function palettePanel({ getColor, onPick, drawingColors, onChoose = null 
       palettes.map(x => h('option', { value: x.id, text: x.builtin ? x.name : `${x.name}` })));
     select.value = p.id;
     select.addEventListener('change', () => { choose(select.value); removing = false; draw(); onChoose?.(); });
-    const more = h('button', { type: 'button', class: 'icon-btn pal-more', 'aria-label': 'Palette options', title: 'New palette, rename, delete…', onclick: () => menu(more) }, '⋯');
+    const more = h('button', { type: 'button', class: 'icon-btn pal-more', 'aria-label': 'Palette options', title: 'New, import, export, rename, delete…', onclick: () => menu(more) }, '⋯');
     const swatches = p.colors.map(c => h('button', {
       type: 'button', class: `pal-sw${removing ? ' removing' : ''}`, style: { '--c': c }, title: removing ? `Remove ${c}` : c,
       'aria-label': removing ? `Remove ${c}` : `Use ${c}`, dataset: { color: c },
@@ -151,6 +155,8 @@ export function palettePanel({ getColor, onPick, drawingColors, onChoose = null 
       items: [
         { label: 'New palette…', icon: 'plus', onPick: () => newPaletteDialog({ from: p, drawingColors }) },
         { label: 'Make a copy', icon: 'copy', onPick: () => newPaletteDialog({ from: p, drawingColors, copy: true }) },
+        { label: 'Import palette…', icon: 'import', onPick: () => importPaletteFromDevice(p, onChoose) },
+        p.colors.length ? { label: 'Export palette…', icon: 'download', onPick: () => exportPaletteDialog(p) } : null,
         p.builtin ? null : { label: 'Add the drawing’s colours', icon: 'palette', onPick: () => addDrawingColors(p) },
         p.builtin || !p.colors.length ? null : { label: removing ? 'Stop removing' : 'Remove colours', icon: 'eraser', onPick: () => { removing = !removing; draw(); } },
         p.builtin ? null : { label: 'Rename', icon: 'edit', onPick: () => nameDialog({ title: 'Rename palette', value: p.name, confirm: 'Save', placeholder: 'For example: Baobab wood', onSave: name => savePalette({ ...p, name }) }) },
@@ -192,6 +198,164 @@ function newPaletteDialog({ from, drawingColors, copy = false }) {
       choose(p.id);
     },
   });
+}
+
+/** Import one or multiple palette files (.gpl, .hex, .txt, .css, .png, .aco, .act, .ase, .bbpalette). */
+function importPaletteFromDevice(currentPalette, onChoose = null) {
+  const input = h('input', { type: 'file', accept: PALETTE_ACCEPT, multiple: true, hidden: true, class: 'pal-file' });
+  document.body.append(input);
+  input.addEventListener('change', async () => {
+    const files = [...(input.files || [])];
+    input.remove();
+    if (!files.length) return;
+    if (files.length === 1) {
+      let parsed;
+      try { parsed = await parsePaletteFile(files[0]); }
+      catch (err) { errorDialog(err, "The palette couldn't be imported"); return; }
+      await importPaletteDialog(parsed, currentPalette, onChoose);
+      return;
+    }
+    const created = [];
+    const failed = [];
+    for (const file of files) {
+      try {
+        const parsed = await parsePaletteFile(file);
+        const p = await createPalette({ name: parsed.name, colors: parsed.colors });
+        created.push(p);
+      } catch (err) {
+        failed.push(`${file.name}: ${err.message || err}`);
+      }
+    }
+    if (created.length) {
+      choose(created[0].id);
+      onChoose?.();
+      toast(`Imported ${plural(created.length, 'palette')}. Push to sync to your other devices.`, { kind: 'ok' });
+    }
+    if (failed.length) {
+      errorDialog(new Error(failed.join('\n')), created.length ? `${plural(failed.length, 'file')} couldn't be imported` : "The palettes couldn't be imported");
+    }
+  });
+  input.click();
+}
+
+/** Preview a parsed palette file and save it as a new palette or merge into the current one. */
+function importPaletteDialog(parsed, currentPalette, onChoose = null) {
+  const canMerge = currentPalette && !currentPalette.builtin;
+  const mode = h('select', { class: 'input', name: 'mode', 'aria-label': 'Save as' },
+    h('option', { value: 'new', text: 'Make a new palette' }),
+    canMerge ? h('option', { value: 'merge', text: `Add to “${currentPalette.name}”` }) : null);
+  const nameIn = h('input', { class: 'input', name: 'name', value: parsed.name, maxLength: 60, autocomplete: 'off', placeholder: 'Palette name' });
+  const nameField = h('label', { class: 'field' }, h('span', { class: 'field-label', text: 'Name' }), nameIn);
+  const error = h('p', { class: 'form-error', role: 'alert', hidden: true });
+  const syncMode = () => { nameField.hidden = mode.value !== 'new'; error.hidden = true; };
+  mode.addEventListener('change', syncMode);
+  syncMode();
+
+  const preview = h('div', { class: 'pal-preview', 'aria-label': `${plural(parsed.colors.length, 'colour')} found` },
+    parsed.colors.map(c => h('span', { class: 'pal-sw pal-sw-static', style: { '--c': c }, title: c })));
+
+  async function save(close) {
+    if (mode.value === 'merge' && canMerge) {
+      const add = parsed.colors.filter(c => !currentPalette.colors.includes(c));
+      if (!add.length) { close('done'); toast(`“${currentPalette.name}” already has all of these colours.`); return; }
+      try {
+        await savePalette({ ...currentPalette, colors: [...currentPalette.colors, ...add].slice(0, 256) });
+        onChoose?.();
+        close('done');
+        toast(`Added ${plural(add.length, 'colour')} to “${currentPalette.name}”.`, { kind: 'ok' });
+      } catch (err) { errorDialog(err, "The colours couldn't be added"); }
+      return;
+    }
+    const name = nameIn.value.trim();
+    if (!name) { error.textContent = 'Give the palette a name.'; error.hidden = false; nameIn.focus(); return; }
+    try {
+      const p = await createPalette({ name, colors: parsed.colors });
+      choose(p.id);
+      onChoose?.();
+      close('done');
+      toast(`Imported “${p.name}” (${plural(p.colors.length, 'colour')}).`, { kind: 'ok' });
+    } catch (err) { errorDialog(err, "The palette couldn't be saved"); }
+  }
+
+  const m = openModal({
+    title: 'Import palette',
+    body: h('div', { class: 'connect-form' },
+      h('p', { class: 'muted small', text: `Found ${plural(parsed.colors.length, 'colour')}.` }),
+      preview,
+      canMerge ? h('label', { class: 'field' }, h('span', { class: 'field-label', text: 'Where to put it' }), mode) : null,
+      nameField,
+      error),
+    actions: [
+      { id: 'cancel', label: 'Cancel', kind: 'quiet' },
+      { id: 'import', label: 'Import', kind: 'primary', onClick: save },
+    ],
+    onOpen: () => { if (!nameField.hidden) { nameIn.focus(); nameIn.select(); } },
+  });
+  nameIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(m.close); } });
+  return m.result;
+}
+
+/** Export a palette in a Blockbench-ready format (.gpl, .hex, .png or .css). */
+function exportPaletteDialog(p) {
+  let fmt = PALETTE_EXPORT_FORMATS[0];
+  const nameIn = h('input', { class: 'input', name: 'file', value: paletteFileName(p.name, fmt.ext), autocomplete: 'off', spellcheck: false });
+  const choices = h('div', { class: 'dg-sizes', role: 'radiogroup', 'aria-label': 'Format' },
+    PALETTE_EXPORT_FORMATS.map(f => {
+      const radio = h('input', { type: 'radio', name: 'pal-fmt', value: f.id, checked: f.id === fmt.id });
+      radio.addEventListener('change', () => {
+        if (!radio.checked) return;
+        const prevExt = fmt.ext;
+        fmt = f;
+        const cur = nameIn.value.trim();
+        if (!cur) nameIn.value = paletteFileName(p.name, fmt.ext);
+        else if (cur.toLowerCase().endsWith(prevExt)) nameIn.value = cur.slice(0, -prevExt.length) + fmt.ext;
+        else nameIn.value = cur.replace(/\.[a-z0-9]+$/i, '') + fmt.ext;
+      });
+      return h('label', { class: 'dg-size' }, radio, h('span', { text: f.label }), h('span', { class: 'muted small', text: f.hint }));
+    }));
+  const preview = h('div', { class: 'pal-preview', 'aria-label': `${plural(p.colors.length, 'colour')}` },
+    p.colors.map(c => h('span', { class: 'pal-sw pal-sw-static', style: { '--c': c }, title: c })));
+
+  const m = openModal({
+    title: `Export “${p.name}”`,
+    body: h('div', { class: 'connect-form' },
+      h('p', { class: 'muted small', text: `${plural(p.colors.length, 'colour')}. Load the downloaded file straight into Blockbench’s palette panel.` }),
+      preview,
+      h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Format' }), choices),
+      h('label', { class: 'field' }, h('span', { class: 'field-label', text: 'File name' }), nameIn)),
+    actions: [
+      { id: 'cancel', label: 'Cancel', kind: 'quiet' },
+      {
+        id: 'copy', label: 'Copy hex', kind: 'quiet',
+        onClick: async () => {
+          try {
+            await navigator.clipboard.writeText(p.colors.join('
+'));
+            toast(`Copied ${plural(p.colors.length, 'hex code')}.`);
+          } catch (err) { errorDialog(err, "Couldn't copy to the clipboard"); }
+        },
+      },
+      {
+        id: 'download', label: 'Download', kind: 'primary',
+        onClick: async close => {
+          try {
+            const blob = await exportPaletteBlob(p, fmt.id);
+            let fname = nameIn.value.trim() || paletteFileName(p.name, fmt.ext);
+            if (!fname.toLowerCase().endsWith(fmt.ext)) fname += fmt.ext;
+            const url = URL.createObjectURL(blob);
+            const a = h('a', { href: url, download: fname });
+            document.body.append(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 10000);
+            close('done');
+            toast(`Downloaded ${fname}.`, { kind: 'ok' });
+          } catch (err) { errorDialog(err, "The palette couldn't be exported"); }
+        },
+      },
+    ],
+  });
+  return m.result;
 }
 
 /* ---------- Picking a colour in a dialog (phones, Swap colours) ---------- */

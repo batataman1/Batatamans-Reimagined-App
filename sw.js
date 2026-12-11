@@ -3,7 +3,7 @@
 // changes; the app then offers "Reload" to update.
 // Requests to GitHub's API are never cached here.
 
-const VERSION = '7608efdad4';
+const VERSION = 'ee03345471';
 const CACHE = `brr-app-${VERSION}`;
 const FILES = [
   "./index.html",
@@ -32,6 +32,7 @@ const FILES = [
   "./js/draw/font.js",
   "./js/draw/gallery.js",
   "./js/draw/model.js",
+  "./js/draw/paletteio.js",
   "./js/draw/select.js",
   "./js/draw/stamps.js",
   "./js/draw/tooldialogs.js",

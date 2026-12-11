@@ -1833,6 +1833,12 @@ body.dr-open .topbar, body.dr-open .tabs { display: none; }
 .pal-add { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--muted); text-shadow: none; }
 .pal-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .pal-hint { margin: 0; }
+.pal-preview {
+  display: grid; grid-template-columns: repeat(auto-fill, 24px); gap: 5px;
+  max-height: 132px; overflow: auto; padding: 8px;
+  border: 1px solid var(--line); border-radius: var(--r-small); background: var(--sunken);
+}
+.pal-sw-static { width: 24px; height: 24px; cursor: default; }
 .modal-color .modal-card { max-width: 400px; }
 .modal-color .modal-body { display: grid; gap: 14px; }
 
@@ -1856,7 +1862,7 @@ body.dr-open .topbar, body.dr-open .tabs { display: none; }
   .dr-tool:hover { background: var(--hover); }
   .dr-tool[aria-pressed="true"]:hover { background: var(--accent-soft); }
   .dr-name:hover { background: var(--hover); }
-  .pal-sw:hover { transform: scale(1.08); }
+  .pal-sw:not(.pal-sw-static):hover { transform: scale(1.08); }
 }
 
 @media (max-width: 759px) {
