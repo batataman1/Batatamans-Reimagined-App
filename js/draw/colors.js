@@ -329,8 +329,7 @@ function exportPaletteDialog(p) {
         id: 'copy', label: 'Copy hex', kind: 'quiet',
         onClick: async () => {
           try {
-            await navigator.clipboard.writeText(p.colors.join('
-'));
+            await navigator.clipboard.writeText(p.colors.join('\n'));
             toast(`Copied ${plural(p.colors.length, 'hex code')}.`);
           } catch (err) { errorDialog(err, "Couldn't copy to the clipboard"); }
         },
