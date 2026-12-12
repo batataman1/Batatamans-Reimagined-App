@@ -491,7 +491,7 @@ function homeView(el, model, wiki, ui, key) {
       key !== 'all' && key !== 'none'
         ? topNav(ui, model.folder(key).parent ? `f/${model.folder(key).parent}` : '', { href: '#/tasks', label: 'Tasks & Bugs' },
           ...model.path(key).slice(0, -1).map(f => ({ href: folderHref(f.id), label: f.name })), { label: title })
-        : null,
+        : key === 'none' ? topNav(ui, '', { href: '#/tasks', label: 'Tasks & Bugs' }, { label: title }) : null,
       h('div', { class: 'tab-head tk-head' }, h('h1', { text: title }), h('span', { class: 'muted', text: `${open} open` }),
         h('div', { class: 'seg head-action', role: 'group', 'aria-label': 'View' }, viewBtn('list', 'List', 'tasks'), viewBtn('board', 'Board', 'block'))),
       h('div', { class: 'tk-add' }, typeHost, addInput,

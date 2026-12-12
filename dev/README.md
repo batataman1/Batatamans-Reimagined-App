@@ -28,6 +28,7 @@ node dev/test/mindmap.mjs  # Mind map: select, drag, select mode, menus, connect
 node dev/test/drawing.mjs  # Drawings: pixel/free pens, tools, mirror, tiles, swap colours, grayscale, palettes, export, sync, phone
 node dev/test/draw2e.mjs   # Drawing tools 2e: selections (move, copy, paste, flip, RotSprite turns), polygon, gradient, effect brush, Effects, text, stamps, Tiles wrap, wiki picture, phone
 node dev/test/sw.mjs       # offline loading and the "new version" prompt
+node dev/test/home.mjs     # Home button on every screen below a tab's start (PC + phone, drawing editor)
 ```
 
 `dev/starter-wiki.json` is the starter wiki import from part 2b (also used by wiki.mjs).

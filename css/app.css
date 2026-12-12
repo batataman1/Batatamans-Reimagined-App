@@ -528,6 +528,8 @@ dialog.sheet[open] { animation: sheet-in 180ms ease-out; }
 }
 .back-btn { padding: 0 12px 0 8px; gap: 6px; }
 .back-btn .icon { color: var(--accent); }
+.home-btn { padding: 0 12px 0 8px; gap: 6px; text-decoration: none; }
+.home-btn .icon { color: var(--accent); }
 .crumbs {
   display: flex;
   flex-wrap: wrap;

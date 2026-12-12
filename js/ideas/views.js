@@ -980,7 +980,7 @@ function homeView(el, ctx, key, mode = 'list') {
       : key !== 'all' && key !== 'none'
         ? topNav(ui, model.section(key).parent ? sectionPath(model.section(key).parent, mode) : sectionPath('all', mode), { href: sectionHref('all', mode), label: 'Ideas' },
           ...model.path(key).slice(0, -1).map(s => ({ href: sectionHref(s.id, mode), label: s.name })), { label: title })
-        : null;
+        : key === 'none' ? topNav(ui, sectionPath('all', mode), { href: sectionHref('all', mode), label: 'Ideas' }, { label: title }) : null;
 
   const n = mode === 'draw' ? ctx.drawings.inSection(key, model).length : model.count(key);
   clear(el, h('div', { class: 'tk-layout id-layout' },

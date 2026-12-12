@@ -1142,6 +1142,7 @@ function createWorkspace() {
     }, icon('mirror', { size: 20 }));
     clear(topEl,
       h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Back', title: 'Back to the drawings (they stay open as tabs)', onclick: () => leave() }, icon('back', { size: 20 })),
+      h('button', { type: 'button', class: 'icon-btn dr-home', 'aria-label': 'Home', title: 'Home: the main Ideas page (drawings stay open as tabs)', onclick: () => ctx.ui.go('') }, icon('house', { size: 20 })),
       h('div', { class: 'dr-title' }, nameBtn, statusEl),
       h('div', { class: 'dr-top-tools' },
         d.isRef ? null : [undoBtn, redoBtn, h('span', { class: 'dr-sep dr-pc' })],

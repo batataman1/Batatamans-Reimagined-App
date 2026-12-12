@@ -8,9 +8,10 @@ import { icon } from '../ui/icons.js';
 export const safeIcon = (name, size) => icon(ICONS[name] ? name : 'book', { size });
 
 /**
- * The row above each screen's title: a Back button (PC only) and the path to this screen.
- * Back returns to the screen you came from; if you opened this screen directly,
+ * The row above each screen's title: a Back button (PC only), a Home button and the path to
+ * this screen. Back returns to the screen you came from; if you opened this screen directly,
  * it goes one level up (parent is the address of that level, after #/wiki/).
+ * Home opens the first item of the path: the start of the tab you're in.
  */
 export function topNav(ui, parent, ...items) {
   const parts = [];
@@ -18,11 +19,16 @@ export function topNav(ui, parent, ...items) {
     if (i) parts.push(h('span', { class: 'crumb-sep', 'aria-hidden': 'true', text: '›' }));
     parts.push(it.href ? h('a', { href: it.href, text: it.label }) : h('span', { text: it.label }));
   });
+  const home = items[0]?.href;
   return h('div', { class: 'wiki-nav' },
     h('button', {
       type: 'button', class: 'btn btn-small back-btn', title: 'Back to where you came from',
       onclick: () => ui.back(parent),
     }, icon('back', { size: 16 }), 'Back'),
+    home ? h('a', {
+      class: 'btn btn-small home-btn', href: home,
+      title: `Home: the start of ${items[0].label}`, 'aria-label': `Home: the start of ${items[0].label}`,
+    }, icon('house', { size: 16 }), h('span', { class: 'home-label', text: 'Home' })) : null,
     h('nav', { class: 'crumbs', 'aria-label': 'You are here' }, parts));
 }
 
